@@ -129,14 +129,73 @@ Les montants sont des entiers en FCFA.
 
 ---
 
-## Avant la production
+### Signalements et abonnements
 
-- Remplacer le `SECRET_KEY` de `.env` et passer `ENVIRONMENT=production`
-  (désactive les comptes de démonstration).
-- Restreindre `CORS_ORIGINS` et changer les identifiants PostgreSQL, MinIO et Vault.
-- Déplacer les justificatifs vers un stockage objet privé (plugin `file_storage` / MinIO).
+| Méthode | Route | Rôle | Usage |
+| --- | --- | --- | --- |
+| POST | `/properties/{id}/report` | connecté | Signaler une annonce (indisponible, fausse, inexistante, arnaque) |
+| GET | `/admin/reports` | admin | Signalements ouverts |
+| PUT | `/admin/reports/{id}` | admin | Traiter un signalement, retirer l'annonce si besoin |
+| GET | `/collaborator/plans` | tous | Formules d'abonnement (grille indicative) |
+| GET / POST | `/collaborator/subscriptions` | collaborateur | Mes abonnements, nouvelle demande |
+| GET | `/admin/subscriptions` | admin | Demandes en attente, `is_overdue` au-delà de 48 h |
+| PUT | `/admin/subscriptions/{id}/activate` · `/cancel` | admin | Activer après paiement, ou annuler |
 
----
+La grille (Starter 10 000, Pro 20 000, Agence 50 000 FCFA par mois) est une
+**hypothèse à valider**, définie dans `app/services/estora_service.py`. Tant que
+`ESTORA_ENFORCE_SUBSCRIPTION` vaut `false`, publier ne demande pas d'abonnement.
+
+## Raccourcis : `docker-run.sh`
+
+```bash
+./docker-run.sh build        # construire l'image
+./docker-run.sh up           # démarrer (API sur http://localhost:8003)
+./docker-run.sh init         # tables, rôles et données de démonstration
+./docker-run.sh api-logs     # suivre les logs de l'API
+./docker-run.sh status       # état des conteneurs
+./docker-run.sh check-prod   # valider compose.image.yml
+```
+
+## Branches et déploiement
+
+| Branche | Rôle |
+| --- | --- |
+| `local` | Développement. `docker-compose.yml` construit l'image sur la machine. |
+| `prod` | Production. Chaque push déclenche `.github/workflows/docker-image.yml`, qui publie `ghcr.io/shalom-302/estora-api:latest` (et `:sha-<commit>`). |
+
+Mise en production sur Dokploy :
+
+1. Fusionner `local` dans `prod` et pousser : `git checkout prod && git merge local && git push origin prod`.
+2. Attendre la fin du workflow dans l'onglet Actions de GitHub.
+3. Dans Dokploy, créer un service Compose pointant sur `compose.image.yml`, coller les variables de `.env.prod.template` dans l'onglet Environment, et router le domaine `estora.kortex.sbs` vers le service `estora-api`, port 8000.
+4. Si le paquet GHCR est privé, ajouter le registre `ghcr.io` dans Dokploy avec un jeton GitHub `read:packages`.
+5. Redéployer : Dokploy tire la nouvelle image (`pull_policy: always`).
+
+Le premier administrateur est créé au démarrage à partir de `ESTORA_ADMIN_EMAIL`
+et `ESTORA_ADMIN_PASSWORD`. Aucun compte de démonstration n'existe en production.
+
+## Sécurité
+
+Regroupée dans `app/core/hardening.py` :
+
+- **Clé JWT** : en production, l'API refuse de démarrer si `SECRET_KEY` est absente, par défaut ou de moins de 32 caractères.
+- **Inscription** : un nouveau compte est toujours `acheteur` ; le rôle envoyé par le client est ignoré.
+- **Authentification** : 10 connexions et 5 inscriptions par minute et par adresse IP, puis réponse 429.
+- **Routes d'outillage** : `/docs`, `/redoc`, `/openapi.json`, `/debug`, `/metrics`, `/api/tests` et la liste des plugins répondent 404 en production.
+- **En-têtes** : `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, et `Strict-Transport-Security` en production.
+- **CORS** : aucune origine en production, sauf celles listées dans `ESTORA_CORS_ORIGINS`.
+- **Justificatifs** : PDF, JPG ou PNG, 10 Mo maximum, signature du fichier contrôlée, nom de stockage généré, téléchargement réservé au propriétaire et à l'administration.
+
+Limites connues : le compteur de tentatives est en mémoire (une seule instance) ;
+Vault tourne en mode `dev` comme dans le socle, ce qui ne protège pas de secret
+au repos ; les autres plugins du socle Kaapi n'ont pas été audités un par un.
+
+## Migrations
+
+Les migrations Alembic héritées d'un autre projet ont été supprimées. Le schéma
+est créé par `python -m app.create_db` (idempotent). Pour une évolution de schéma
+sur une base déjà en service, générer une migration :
+`alembic revision --autogenerate -m "..."` puis `alembic upgrade head`.
 
 ## Dépannage du premier run
 
