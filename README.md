@@ -29,7 +29,7 @@ La connexion se fait par numéro WhatsApp et code à 6 chiffres. En `dev`, sans
 
 | Numéro | Rôle |
 | --- | --- |
-| 0700000001 | Administrateur |
+| 0700000001 | Administrateur, code fixe `246810` (réglé dans `.env`, sans WhatsApp) |
 | 0700000002 | Collaboratrice certifiée (Aya Koné) |
 | 0700000003 | Agent terrain |
 | 0700000004 | Acheteuse |
@@ -78,6 +78,8 @@ constaté le paiement.
 
 - **Connexion sans mot de passe** : code à usage unique, 5 essais, 10 minutes,
   5 envois par numéro et par heure.
+- **Administrateur à code fixe** : `ADMIN_ACCESS_CODES` ouvre une connexion
+  sans WhatsApp ; 5 erreurs bloquent le numéro une heure.
 - **Rôles** : tout nouveau compte est `user` (acheteur). `collaborateur` ouvre
   l'espace pro ; la certification et le rôle `admin` ne se donnent que depuis
   le back-office ou `ADMIN_PHONES`.
@@ -108,8 +110,10 @@ Mise en production sur Dokploy :
 4. Router le domaine `estora.kortex.sbs` vers le service `api`, port 8000.
 5. Si le paquet GHCR est privé, ajouter le registre `ghcr.io` dans Dokploy avec
    un jeton GitHub `read:packages`.
-6. Mettre son numéro dans `ADMIN_PHONES`, déployer, puis se connecter dans
-   l'application avec ce numéro pour obtenir le rôle administrateur.
+6. Renseigner `ADMIN_ACCESS_CODES={"07XXXXXXXX":"XXXXXX"}` (numéro et code de 6
+   à 8 chiffres choisis par vous), déployer, puis se connecter dans
+   l'application avec ce numéro et ce code : le compte est administrateur,
+   sans WhatsApp. Les autres comptes reçoivent leur code sur WhatsApp.
 
 ## Faire évoluer le schéma
 
