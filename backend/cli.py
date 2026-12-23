@@ -220,6 +220,8 @@ def main() -> int:
     pa = sub.add_parser("promote-admin", help="Grant the admin role to a WhatsApp customer")
     pa.add_argument("--phone", required=True, help="WhatsApp number, e.g. 0788016204 or +2250788016204.")
 
+    sub.add_parser("seed-showcase", help="POC showcase: two fictional collaborators and listings awaiting review")
+    sub.add_parser("purge-showcase", help="Remove the POC showcase accounts, listings and files")
     sc = sub.add_parser("seed-demo", help="Create demo accounts and properties (dev only)")
     sc.add_argument("--if-empty", action="store_true", help="Do nothing if any property already exists.")
 
@@ -230,6 +232,12 @@ def main() -> int:
         return storage_init()
     if args.command == "promote-admin":
         return asyncio.run(promote_admin(args.phone))
+    if args.command == "seed-showcase":
+        from backend.showcase import seed_showcase
+        return asyncio.run(seed_showcase())
+    if args.command == "purge-showcase":
+        from backend.showcase import purge_showcase
+        return asyncio.run(purge_showcase())
     if args.command == "seed-demo":
         return asyncio.run(seed_demo(if_empty=args.if_empty))
     return 1

@@ -102,6 +102,8 @@ async def _property_details(db, props: list[Property], viewer_id: int | None) ->
     for p in props:
         profile = profiles.get(p.owner_id)
         owner_phone = getattr(p.owner, 'phone', None)
+        if not (owner_phone or '').isdigit():  # compte fictif de démonstration : pas de numéro
+            owner_phone = None
         result.append(schema.GetPropertyDetail(
             id=p.id, title=p.title, kind=p.kind, price=p.price, surface_m2=p.surface_m2,
             commune=p.commune, quartier=p.quartier, description=p.description,

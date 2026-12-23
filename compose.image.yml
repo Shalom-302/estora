@@ -61,6 +61,9 @@ services:
       - ADMIN_ACCESS_CODES=${ADMIN_ACCESS_CODES:-{}}
       - SITE_URL=https://${PUBLIC_DOMAIN}
       - BRAND_NAME=${BRAND_NAME:-EstoraCI}
+      # Vitrine du POC : true = deux comptes fictifs et douze biens à vérifier,
+      # purge = les retirer, false = rien.
+      - SEED_SHOWCASE=${SEED_SHOWCASE:-false}
       # Métier (montants en FCFA).
       - ESTORA_COMMISSION_RATE=${ESTORA_COMMISSION_RATE:-0.02}
       - ESTORA_ENFORCE_SUBSCRIPTION=${ESTORA_ENFORCE_SUBSCRIPTION:-false}
