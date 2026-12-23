@@ -217,11 +217,11 @@ class EstoraService:
             await _check_listing_quota(db, user)
             await profile_dao.get_or_create(db, user.id)
             prop = Property(
-                owner_id=user.id, title=obj.title.strip(), kind=obj.kind.value, price=obj.price,
+                owner_id=user.id, title=obj.title.strip(), kind=str(obj.kind), price=obj.price,
                 surface_m2=obj.surface_m2, commune=obj.commune.strip(),
                 quartier=(obj.quartier or '').strip() or None, description=obj.description,
                 bedrooms=obj.bedrooms, bathrooms=obj.bathrooms, features=list(obj.features),
-                latitude=obj.latitude, longitude=obj.longitude, document_type=obj.document_type.value,
+                latitude=obj.latitude, longitude=obj.longitude, document_type=str(obj.document_type),
                 # Toute soumission part en vérification, titre « en cours ».
                 legal_status=LegalStatus.EN_COURS.value, status=PropertyStatus.EN_VERIFICATION.value,
             )
@@ -350,7 +350,7 @@ class EstoraService:
                 raise errors.NotFoundError(msg='Bien introuvable.')
             if await report_dao.get_open(db, pk, user.id):
                 raise errors.ForbiddenError(msg='Vous avez déjà signalé cette annonce : notre équipe la traite.')
-            db.add(PropertyReport(property_id=pk, reporter_id=user.id, reason=obj.reason.value, details=obj.details))
+            db.add(PropertyReport(property_id=pk, reporter_id=user.id, reason=str(obj.reason), details=obj.details))
         return {'received': True}
 
     # --- Visites -------------------------------------------------------------
@@ -375,7 +375,7 @@ class EstoraService:
                 raise errors.NotFoundError(msg='Bien introuvable.')
             if await visit_dao.has_open(db, prop.id, user.id):
                 raise errors.ForbiddenError(msg='Vous avez déjà une demande de visite en cours pour ce bien.')
-            visit = Visit(property_id=prop.id, buyer_id=user.id, kind=obj.kind.value, scheduled_at=scheduled, note=obj.note)
+            visit = Visit(property_id=prop.id, buyer_id=user.id, kind=str(obj.kind), scheduled_at=scheduled, note=obj.note)
             db.add(visit)
             await db.flush()
             visit = await visit_dao.get(db, visit.id)
@@ -399,13 +399,13 @@ class EstoraService:
             if not (manages or is_buyer):
                 raise errors.ForbiddenError(msg="Cette visite ne vous concerne pas.")
             # L'acheteur peut seulement annuler ; le collaborateur confirme et clôture.
-            if not manages and obj.status.value != 'annulee':
+            if not manages and str(obj.status) != 'annulee':
                 raise errors.ForbiddenError(msg='Vous pouvez seulement annuler votre visite.')
             if visit.status in ('effectuee', 'annulee'):
                 raise errors.ForbiddenError(msg='Cette visite est déjà clôturée.')
-            if obj.status.value == 'demandee':
+            if str(obj.status) == 'demandee':
                 raise errors.ForbiddenError(msg='Une visite ne peut pas revenir à « demandée ».')
-            visit.status = obj.status.value
+            visit.status = str(obj.status)
             await db.flush()
             return EstoraService._visit_detail(visit, with_buyer=manages)
 
@@ -499,7 +499,7 @@ class EstoraService:
                 if dossier.property.status != PropertyStatus.PUBLIE.value:
                     raise errors.ForbiddenError(msg="Ce bien n'est plus en vente : la vente ne peut pas être actée.")
                 dossier.property.status = PropertyStatus.VENDU.value
-            dossier.stage = obj.stage.value
+            dossier.stage = str(obj.stage)
             await db.flush()
             return EstoraService._dossier_detail(dossier)
 
@@ -514,7 +514,7 @@ class EstoraService:
                 if sub.status == SubscriptionStatus.EN_ATTENTE.value:
                     raise errors.ForbiddenError(msg="Une demande d'abonnement est déjà en cours de traitement.")
             sub = Subscription(
-                user_id=user.id, plan=obj.plan.value, amount=PLANS[obj.plan.value].price_monthly,
+                user_id=user.id, plan=str(obj.plan), amount=PLANS[str(obj.plan)].price_monthly,
                 payment_reference=obj.payment_reference,
             )
             db.add(sub)
@@ -548,8 +548,8 @@ class EstoraService:
             prop = await property_dao.get(db, pk)
             if prop is None:
                 raise errors.NotFoundError(msg='Bien introuvable.')
-            prop.status = obj.status.value
-            prop.legal_status = obj.legal_status.value
+            prop.status = str(obj.status)
+            prop.legal_status = str(obj.legal_status)
             prop.verification_note = obj.note
             prop.verified_by_id = admin.id
             prop.verified_at = timezone.now() if obj.legal_status == LegalStatus.VERIFIE else None
@@ -579,7 +579,7 @@ class EstoraService:
             report = await report_dao.get(db, pk)
             if report is None:
                 raise errors.NotFoundError(msg='Signalement introuvable.')
-            report.status = obj.status.value
+            report.status = str(obj.status)
             report.resolution_note = obj.resolution_note
             report.resolved_at = timezone.now()
             if obj.unpublish and report.property.status == PropertyStatus.PUBLIE.value:
@@ -631,7 +631,7 @@ class EstoraService:
             # Une commission n'est due que sur une vente actée.
             if obj.commission_status != CommissionStatus.ESTIMEE and dossier.stage != DossierStage.VENDU.value:
                 raise errors.ForbiddenError(msg="La commission ne peut être validée que sur un dossier vendu.")
-            dossier.commission_status = obj.commission_status.value
+            dossier.commission_status = str(obj.commission_status)
             if obj.commission_amount is not None:
                 dossier.commission_amount = obj.commission_amount
             await db.flush()

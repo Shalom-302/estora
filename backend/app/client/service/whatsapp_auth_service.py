@@ -4,6 +4,7 @@
 (the account is created on the first verified code), so the form cannot be
 used to find out who is a customer.
 """
+import secrets
 from datetime import datetime
 
 from fastapi import Request, Response
@@ -52,8 +53,37 @@ async def _log_login(request: Request, user_x_id: str, phone: str) -> None:
         )
 
 
+def _access_codes() -> dict[str, str]:
+    """Numéros administrateurs à code fixe (voir ADMIN_ACCESS_CODES)."""
+    codes = {}
+    for raw, code in settings.ADMIN_ACCESS_CODES.items():
+        code = str(code).strip()
+        if not (code.isdigit() and 6 <= len(code) <= 8):
+            log.warning('ADMIN_ACCESS_CODES: code ignoré (6 à 8 chiffres attendus)')
+            continue
+        try:
+            codes[normalize_phone(raw)] = code
+        except ValueError:
+            log.warning(f'ADMIN_ACCESS_CODES: ignoring invalid number {raw!r}')
+    return codes
+
+
+async def _verify_access_code(phone: str, expected: str, given: str) -> None:
+    """Code fixe : comparaison en temps constant, blocage d'une heure après 5 erreurs."""
+    key = f'{settings.OTP_REDIS_PREFIX}:fixed-fails:{phone}'
+    fails = int(await redis_client.get(key) or 0)
+    if fails >= settings.OTP_MAX_ATTEMPTS:
+        raise errors.ForbiddenError(msg='Trop de tentatives. Réessayez dans une heure.')
+    if not secrets.compare_digest(expected, given.strip()):
+        count = await redis_client.incr(key)
+        if count == 1:
+            await redis_client.expire(key, 3600)
+        raise errors.ForbiddenError(msg='Code incorrect.')
+    await redis_client.delete(key)
+
+
 def _admin_phones() -> set[str]:
-    phones = set()
+    phones = set(_access_codes())
     for raw in settings.ADMIN_PHONES:
         try:
             phones.add(normalize_phone(raw))
@@ -65,6 +95,12 @@ def _admin_phones() -> set[str]:
 class WhatsappAuthService:
     @staticmethod
     async def request_otp(*, obj: RequestOtpParam) -> dict:
+        if obj.phone in _access_codes():
+            # Code fixe : rien n'est envoyé, et la réponse ne le distingue pas.
+            return {
+                'sent': True, 'phone': obj.phone,
+                'expires_in': settings.OTP_TTL_SECONDS, 'resend_in': settings.OTP_RESEND_COOLDOWN_SECONDS,
+            }
         if not await otp_service.can_resend(obj.phone):
             raise errors.ForbiddenError(msg='Patientez un instant avant de redemander un code.')
         await otp_service.start(obj.phone)
@@ -80,7 +116,11 @@ class WhatsappAuthService:
     async def verify_otp(
         *, request: Request, response: Response, obj: VerifyOtpParam, background_tasks: BackgroundTasks
     ) -> dict:
-        await otp_service.verify(obj.phone, obj.code)  # raises on bad/expired code
+        fixed = _access_codes().get(obj.phone)
+        if fixed:
+            await _verify_access_code(obj.phone, fixed, obj.code)
+        else:
+            await otp_service.verify(obj.phone, obj.code)  # raises on bad/expired code
         async with async_db_session.begin() as db:
             user = await user_dao.get_by_phone(db, obj.phone)
             is_new = user is None

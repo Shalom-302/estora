@@ -57,6 +57,8 @@ services:
       - GOWA_BASIC_PASS=${GOWA_BASIC_PASS:-}
       # Numéros WhatsApp qui deviennent administrateurs en se connectant.
       - ADMIN_PHONES=${ADMIN_PHONES:-[]}
+      # Administrateurs à code fixe, sans WhatsApp : {"07XXXXXXXX":"XXXXXX"}.
+      - ADMIN_ACCESS_CODES=${ADMIN_ACCESS_CODES:-{}}
       - SITE_URL=https://${PUBLIC_DOMAIN}
       - BRAND_NAME=${BRAND_NAME:-EstoraCI}
       # Métier (montants en FCFA).

@@ -84,7 +84,7 @@ def _gen_code() -> str:
 async def _send_whatsapp(phone: str, message: str) -> None:
     if not settings.GOWA_URL:
         if settings.ENVIRONMENT == 'dev':
-            log.warning(f'[dev] GOWA_URL unset, WhatsApp message to {phone} not sent: {message}')
+            log.info(f'[dev] GOWA_URL unset, WhatsApp message to {phone} not sent: {message}')
             return
         raise errors.ServerError(msg="Service WhatsApp non configuré (GOWA_URL).")
     jid = phone if _WA_SUFFIX in phone else f'{phone}{_WA_SUFFIX}'

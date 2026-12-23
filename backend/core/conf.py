@@ -169,6 +169,10 @@ class Settings(BaseSettings):
     # WhatsApp numbers that get the admin role when they log in (bootstrap the
     # back-office without a shell). Any format: 07..., +225..., 225...
     ADMIN_PHONES: list[str] = []
+    # Comptes administrateurs à code FIXE (numéro -> code de 6 à 8 chiffres) :
+    # connexion sans WhatsApp, pour l'équipe et les démonstrations. Aucun message
+    # n'est envoyé ; 5 erreurs bloquent le numéro une heure.
+    ADMIN_ACCESS_CODES: dict[str, str] = {}
 
     # EstoraCI. Tous les montants sont des entiers en FCFA.
     # Part du collaborateur sur le prix de vente (hypothèse à valider).
