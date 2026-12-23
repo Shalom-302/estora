@@ -54,6 +54,8 @@ from backend.models.estora import (
 from backend.utils.timezone import timezone
 
 MAX_PHOTOS = 12
+_REQUIRED_FIELDS = {'title', 'kind', 'price', 'surface_m2', 'commune', 'document_type', 'features'}
+_RESUBMIT_ON_EDIT = {PropertyStatus.PUBLIE.value, PropertyStatus.REJETE.value}
 MAX_DOCUMENTS = 10
 
 # Grille INDICATIVE : hypothèse de travail à valider avant le lancement.
@@ -235,9 +237,14 @@ class EstoraService:
             if prop.status == PropertyStatus.VENDU.value and not is_admin(user):
                 raise errors.ForbiddenError(msg='Un bien vendu ne peut plus être modifié.')
             for field, value in obj.model_dump(exclude_unset=True).items():
+                # Un champ obligatoire envoyé à null est ignoré plutôt que d'effacer la valeur.
+                if value is None and field in _REQUIRED_FIELDS:
+                    continue
                 setattr(prop, field, getattr(value, 'value', value))
-            # Le prix, la surface ou le titre affichés doivent rester ceux contrôlés.
-            if prop.status == PropertyStatus.PUBLIE.value and not is_admin(user):
+            # Le prix, la surface ou le titre affichés doivent rester ceux contrôlés :
+            # une annonce publiée modifiée repasse en vérification, et corriger une
+            # annonce rejetée la soumet de nouveau.
+            if prop.status in _RESUBMIT_ON_EDIT and not is_admin(user):
                 prop.status = PropertyStatus.EN_VERIFICATION.value
                 prop.legal_status = LegalStatus.EN_COURS.value
                 prop.verified_at = None
@@ -366,6 +373,8 @@ class EstoraService:
             prop = await property_dao.get(db, obj.property_id)
             if prop is None or prop.status != PropertyStatus.PUBLIE.value:
                 raise errors.NotFoundError(msg='Bien introuvable.')
+            if await visit_dao.has_open(db, prop.id, user.id):
+                raise errors.ForbiddenError(msg='Vous avez déjà une demande de visite en cours pour ce bien.')
             visit = Visit(property_id=prop.id, buyer_id=user.id, kind=obj.kind.value, scheduled_at=scheduled, note=obj.note)
             db.add(visit)
             await db.flush()
@@ -394,6 +403,8 @@ class EstoraService:
                 raise errors.ForbiddenError(msg='Vous pouvez seulement annuler votre visite.')
             if visit.status in ('effectuee', 'annulee'):
                 raise errors.ForbiddenError(msg='Cette visite est déjà clôturée.')
+            if obj.status.value == 'demandee':
+                raise errors.ForbiddenError(msg='Une visite ne peut pas revenir à « demandée ».')
             visit.status = obj.status.value
             await db.flush()
             return EstoraService._visit_detail(visit, with_buyer=manages)
@@ -425,6 +436,8 @@ class EstoraService:
             counts = await property_dao.count_by_status(db, user.id)
             totals = await dossier_dao.commission_totals(db, user.id)
             profile = await profile_dao.get(db, user.id)
+            stages = await dossier_dao.count_by_stage(db, user.id)
+            closed = stages.get('vendu', 0) + stages.get('abandonne', 0)
             return schema.DashboardDetail(
                 name=display_name(user), is_certified=bool(profile and profile.is_certified),
                 properties_published=counts.get('publie', 0),
@@ -432,6 +445,8 @@ class EstoraService:
                 properties_rejected=counts.get('rejete', 0),
                 properties_sold=counts.get('vendu', 0),
                 open_visits=await visit_dao.count_open_for_owner(db, user.id),
+                dossiers_open=sum(stages.values()) - closed,
+                dossiers_total=sum(stages.values()),
                 commission_estimated=totals.get('estimee', 0),
                 commission_validated=totals.get('validee', 0),
                 commission_paid=totals.get('payee', 0),
@@ -456,6 +471,8 @@ class EstoraService:
     async def create_dossier(*, user, obj: schema.CreateDossierParam) -> schema.GetDossierDetail:
         async with async_db_session.begin() as db:
             prop = await _get_managed(db, obj.property_id, user)
+            if prop.status != PropertyStatus.PUBLIE.value:
+                raise errors.ForbiddenError(msg="Un dossier s'ouvre sur une annonce publiée.")
             dossier = Dossier(
                 property_id=prop.id, collaborator_id=user.id, client_name=obj.client_name.strip(),
                 client_phone=obj.client_phone, note=obj.note,
@@ -477,10 +494,12 @@ class EstoraService:
                 raise errors.ForbiddenError(msg="Ce dossier ne vous appartient pas.")
             if dossier.stage == DossierStage.VENDU.value and not is_admin(user):
                 raise errors.ForbiddenError(msg='Un dossier vendu ne peut plus être modifié.')
-            dossier.stage = obj.stage.value
-            # La vente actée retire le bien du catalogue.
-            if obj.stage == DossierStage.VENDU and dossier.property.status == PropertyStatus.PUBLIE.value:
+            # La vente actée retire le bien du catalogue ; un bien ne se vend qu'une fois.
+            if obj.stage == DossierStage.VENDU:
+                if dossier.property.status != PropertyStatus.PUBLIE.value:
+                    raise errors.ForbiddenError(msg="Ce bien n'est plus en vente : la vente ne peut pas être actée.")
                 dossier.property.status = PropertyStatus.VENDU.value
+            dossier.stage = obj.stage.value
             await db.flush()
             return EstoraService._dossier_detail(dossier)
 
@@ -630,7 +649,15 @@ class EstoraService:
     async def admin_members(*, q: str | None) -> list[schema.GetMemberDetail]:
         async with async_db_session() as db:
             users = (await db.execute(user_dao.get_customer_list(q=q).limit(200))).scalars().all()
-            return [await EstoraService._member_detail(db, u) for u in users]
+            profiles = await profile_dao.get_map(db, [u.id for u in users])
+            return [
+                schema.GetMemberDetail(
+                    id=u.id, name=display_name(u), phone=u.phone, roles=sorted(role_names(u)),
+                    is_certified=bool(profiles.get(u.id) and profiles[u.id].is_certified),
+                    status=u.status, join_time=u.join_time,
+                )
+                for u in users
+            ]
 
     @staticmethod
     async def admin_set_role(*, pk: int, admin, obj: schema.SetRoleParam) -> schema.GetMemberDetail:

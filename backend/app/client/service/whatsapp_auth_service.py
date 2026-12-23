@@ -15,7 +15,9 @@ from backend.app.client.schema.auth import RequestOtpParam, UpdateProfileParam, 
 from backend.app.client.service.otp_service import otp_service
 from backend.common.enums import LoginLogStatusType
 from backend.common.exception import errors
-from backend.common.security.jwt import create_access_token, create_refresh_token
+from fastapi.security.utils import get_authorization_scheme_param
+
+from backend.common.security.jwt import create_access_token, create_new_token, create_refresh_token, jwt_decode
 from backend.core.conf import settings
 from backend.crud.crud_user import user_dao
 from backend.database.db_postgres import async_db_session
@@ -111,6 +113,43 @@ class WhatsappAuthService:
             # Les applications mobiles n'ont pas de cookie : elles gardent ce jeton
             # et le renvoient à /auth/refresh dans le cookie du même nom.
             'refresh_token': refresh_token.refresh_token,
+        }
+
+    @staticmethod
+    async def refresh(*, request: Request, response: Response) -> dict:
+        """Échange le jeton de rafraîchissement contre une nouvelle session.
+
+        Contrairement au rafraîchissement du back-office, l'ancien jeton d'accès
+        n'est pas exigé : une application mobile rouverte après plusieurs jours
+        n'en a plus de valide. Le jeton de rafraîchissement est à usage unique
+        (rotation), et le nouveau est renvoyé dans le corps pour les clients
+        sans cookie.
+        """
+        refresh_token = request.cookies.get(settings.COOKIE_REFRESH_TOKEN_KEY)
+        if not refresh_token:
+            raise errors.TokenError(msg='Session expirée, reconnectez-vous.')
+        try:
+            x_id = jwt_decode(refresh_token)
+        except Exception:
+            raise errors.TokenError(msg='Session expirée, reconnectez-vous.')
+        async with async_db_session() as db:
+            user = await user_dao.get_by_x_id(db, x_id)
+            if not user:
+                raise errors.TokenError(msg='Session expirée, reconnectez-vous.')
+            if not user.status:
+                raise errors.AuthorizationError(msg='Ce compte a été désactivé. Contactez EstoraCI.')
+        scheme, old_access = get_authorization_scheme_param(request.headers.get('Authorization'))
+        new_token = await create_new_token(
+            sub=str(x_id),
+            token=old_access if scheme.lower() == 'bearer' else '',
+            refresh_token=refresh_token,
+            multi_login=settings.TOKEN_MULTI_LOGIN,
+        )
+        _set_refresh_cookie(response, new_token.new_refresh_token, new_token.new_refresh_token_expire_time)
+        return {
+            'access_token': new_token.new_access_token,
+            'access_token_expire_time': new_token.new_access_token_expire_time,
+            'refresh_token': new_token.new_refresh_token,
         }
 
     @staticmethod

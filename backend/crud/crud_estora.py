@@ -149,6 +149,14 @@ class VisitDao:
     async def get(self, db: AsyncSession, pk: int) -> Visit | None:
         return (await db.execute(select(Visit).where(Visit.id == pk))).scalars().first()
 
+    async def has_open(self, db: AsyncSession, property_id: int, buyer_id: int) -> bool:
+        return bool(await db.scalar(
+            select(func.count(Visit.id)).where(
+                Visit.property_id == property_id, Visit.buyer_id == buyer_id,
+                Visit.status.in_(('demandee', 'confirmee')),
+            )
+        ))
+
     async def count_open_for_owner(self, db: AsyncSession, owner_id: int) -> int:
         return int(await db.scalar(
             select(func.count(Visit.id)).join(Property, Property.id == Visit.property_id).where(
@@ -160,6 +168,14 @@ class VisitDao:
 class DossierDao:
     def for_collaborator(self, collaborator_id: int) -> Select:
         return select(Dossier).where(Dossier.collaborator_id == collaborator_id).order_by(desc(Dossier.id))
+
+    async def count_by_stage(self, db: AsyncSession, collaborator_id: int) -> dict[str, int]:
+        rows = await db.execute(
+            select(Dossier.stage, func.count(Dossier.id))
+            .where(Dossier.collaborator_id == collaborator_id)
+            .group_by(Dossier.stage)
+        )
+        return {stage: count for stage, count in rows.all()}
 
     async def get(self, db: AsyncSession, pk: int) -> Dossier | None:
         return (await db.execute(select(Dossier).where(Dossier.id == pk))).scalars().first()

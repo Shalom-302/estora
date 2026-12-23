@@ -215,6 +215,18 @@ class DocumentType(StrEnum):
     AUTRE = 'autre'
 
 
+class JustificatifType(StrEnum):
+    """Pièce jointe à une annonce pour sa vérification (jamais publique)."""
+
+    ACD = 'acd'
+    TITRE_FONCIER = 'titre_foncier'
+    ATTESTATION_VILLAGEOISE = 'attestation_villageoise'
+    LETTRE_ATTRIBUTION = 'lettre_attribution'
+    PLAN = 'plan'
+    PIECE_IDENTITE = 'piece_identite'
+    AUTRE = 'autre'
+
+
 class VisitKind(StrEnum):
     PHYSIQUE = 'physique'
     VIDEO_WHATSAPP = 'video_whatsapp'

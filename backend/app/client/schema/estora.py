@@ -134,6 +134,8 @@ class DashboardDetail(SchemaBase):
     properties_rejected: int
     properties_sold: int
     open_visits: int
+    dossiers_open: int
+    dossiers_total: int
     commission_estimated: int
     commission_validated: int
     commission_paid: int

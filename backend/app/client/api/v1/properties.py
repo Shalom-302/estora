@@ -6,7 +6,7 @@ from fastapi_limiter.depends import RateLimiter
 
 from backend.app.client.schema.estora import CreatePropertyParam, CreateReportParam, UpdatePropertyParam
 from backend.app.client.service.estora_service import estora_service
-from backend.common.enums import DocumentType, PropertyKind
+from backend.common.enums import DocumentType, JustificatifType, PropertyKind
 from backend.common.response.response_schema import ResponseModel, response_base
 from backend.common.security.jwt import DependsJwtAuth
 from backend.common.security.permissions import DependsCollaborator
@@ -112,7 +112,7 @@ async def add_document(
     request: Request,
     pk: Annotated[int, Path()],
     file: Annotated[UploadFile, File()],
-    doc_type: Annotated[DocumentType, Form()] = DocumentType.AUTRE,
+    doc_type: Annotated[JustificatifType, Form()] = JustificatifType.AUTRE,
 ) -> ResponseModel:
     data = await estora_service.add_document(pk=pk, user=request.user, doc_type=doc_type.value, file=file)
     return response_base.success(request=request, data=data)

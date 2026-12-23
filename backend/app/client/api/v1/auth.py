@@ -41,7 +41,7 @@ async def verify_otp(
 
 @router.post('/refresh', summary='Exchange the refresh cookie for a new access token')
 async def customer_refresh(request: Request, response: Response) -> ResponseModel:
-    data = await auth_service.new_token(request=request, response=response)
+    data = await whatsapp_auth_service.refresh(request=request, response=response)
     return response_base.success(request=request, data=data)
 
 
