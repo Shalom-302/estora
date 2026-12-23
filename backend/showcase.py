@@ -116,6 +116,26 @@ PROPERTIES = [
          photos=['1760285878002-f471bbbee583']),
 ]
 
+# Restent en vérification, pour la démonstration de validation par l'administrateur.
+PENDING_TITLES = {
+    'Duplex moderne 4 pièces',
+    'Terrain de 2 hectares pour projet immobilier',
+    'Lot de 300 m² à petit prix',
+}
+# Titres dont le contrôle est présenté comme terminé.
+_VERIFIED_DOCS = {'acd', 'titre_foncier'}
+
+
+def _publish(prop, spec: dict) -> None:
+    """Publie d'office un bien de la vitrine (hors PENDING_TITLES)."""
+    from backend.utils.timezone import timezone
+
+    prop.status = 'publie'
+    if spec['document_type'] in _VERIFIED_DOCS:
+        prop.legal_status = 'verifie'
+        prop.verified_at = timezone.now()
+
+
 _DOC_LABELS = {
     'acd': 'Arrêté de Concession Définitive (ACD)', 'titre_foncier': 'Titre foncier',
     'attestation_villageoise': 'Attestation villageoise', 'lettre_attribution': "Lettre d'attribution",
@@ -174,7 +194,19 @@ async def seed_showcase() -> int:
 
     async with async_db_session.begin() as db:
         if await db.scalar(select(User).where(User.phone == ACCOUNTS[0]['phone'])):
-            print('[skip] La vitrine de démonstration existe déjà.')
+            # Vitrine déjà créée : on publie seulement ce qui attend encore et
+            # devait l'être d'office, sans toucher aux décisions de l'admin.
+            owners = (await db.execute(
+                select(User.id).where(User.phone.in_([a['phone'] for a in ACCOUNTS])))).scalars().all()
+            waiting = (await db.execute(select(Property).where(
+                Property.owner_id.in_(owners), Property.status == 'en_verification'))).unique().scalars().all()
+            specs = {sp['title']: sp for sp in PROPERTIES}
+            done = 0
+            for prop in waiting:
+                if prop.title in specs and prop.title not in PENDING_TITLES:
+                    _publish(prop, specs[prop.title])
+                    done += 1
+            print(f'[ok] Vitrine déjà présente : {done} biens publiés d\'office.')
             return 0
         role = await role_dao.get_by_name(db, RoleEnum.COLLABORATEUR.value)
         if role is None:
@@ -202,6 +234,8 @@ async def seed_showcase() -> int:
             for photo in spec['photos']:
                 keys.append(await storage_service.store_photo(prop.id, (ASSETS / f'{photo}.jpg').read_bytes(), 'jpg'))
             prop.photos = keys
+            if spec['title'] not in PENDING_TITLES:
+                _publish(prop, spec)
             content = _specimen(spec, owner.full_name)
             key = await storage_service.store_document(prop.id, content, 'png')
             db.add(PropertyDocument(
@@ -209,7 +243,7 @@ async def seed_showcase() -> int:
                 file_name=f"{spec['document_type']}-specimen.png", storage_key=key,
                 content_type='image/png', size_bytes=len(content),
             ))
-    print(f'[ok] Vitrine créée : {len(ACCOUNTS)} collaborateurs fictifs, {len(PROPERTIES)} biens en vérification.')
+    print(f'[ok] Vitrine créée : {len(ACCOUNTS)} collaborateurs fictifs, {len(PROPERTIES) - len(PENDING_TITLES)} biens publiés, {len(PENDING_TITLES)} en vérification.')
     return 0
 
 
