@@ -1,4 +1,3 @@
-/venv/
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -56,7 +55,6 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 cover/
-backend/alembic/versions/
 
 # Translations
 *.mo
@@ -120,6 +118,7 @@ celerybeat.pid
 
 # Environments
 .env
+.env.prod
 .env.elastic
 .venv
 env/
@@ -127,7 +126,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-api-v2-venv/
+fastapi-boilerplate-venv/
 
 # Spyder project settings
 .spyderproject
@@ -152,6 +151,7 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+/boilerplate-venv
 
 # PyCharm
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
@@ -163,12 +163,9 @@ cython_debug/
 
 
 changelog.config.js
-docs/db_schema_*.json
 
-# Bases de données locales & données runtime (ne pas versionner)
-*.db
-dev.db
-tests.db
-postgres_backups/
-uploads/
+# macOS
 .DS_Store
+
+# uv (commit uv.lock for reproducibility)
+.venv/

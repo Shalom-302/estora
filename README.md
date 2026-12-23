@@ -1,208 +1,122 @@
-# EstoraCI — Backend (FastAPI)
+# EstoraCI — API (FastAPI)
 
-Backend de **EstoraCI**, application d'achat et de vente de terrains et de
-maisons en Côte d'Ivoire, construit sur le boilerplate « Kaapi » — même socle
-et même découpage que le backend Faith Social. Le domaine métier (biens,
-justificatifs fonciers, visites, dossiers clients, commissions, administration)
-est ajouté dans `app/` ; l'authentification réutilise le plugin
-`advanced_auth` (utilisateur, rôles, JWT).
+Backend de l'application EstoraCI : achat et vente de terrains et de maisons
+vérifiés en Côte d'Ivoire. Construit sur le même socle que FOODY (style
+shaapi) : FastAPI, PostgreSQL, Redis, MinIO, migrations Alembic.
 
----
-
-## Prérequis
-
-- **Docker** + **Docker Compose**.
-- Le port **8003** libre sur l'hôte (l'API y est exposée ; 8002 reste à Faith).
-
----
-
-## Lancer le backend — premier run
-
-### 1. Construire et démarrer les conteneurs
+## Démarrer en local
 
 ```bash
-cd estorabackend
-docker compose up -d --build
+./docker-run.sh build     # construire l'image
+./docker-run.sh up        # démarrer l'API, PostgreSQL, Redis et MinIO
+./docker-run.sh api-logs  # suivre les logs (les codes WhatsApp y apparaissent en dev)
 ```
 
-Cela démarre l'API (`estora-api`), PostgreSQL (`estora-db`), Redis, Vault, MinIO…
-L'API écoute sur **http://localhost:8003**. Le premier build est long : il
-installe toutes les dépendances des plugins Kaapi.
+- API : http://localhost:8003
+- Documentation interactive : http://localhost:8003/api/v1/docs
+- PostgreSQL : `localhost:5434` · console MinIO : http://localhost:9011
 
-```bash
-docker compose logs -f api
-```
+Au premier démarrage, les migrations sont appliquées puis des comptes et des
+biens de démonstration sont créés (en `dev` uniquement).
 
-### 2. Créer le schéma de base de données
+Autres commandes : `down`, `restart-api`, `shell`, `db`, `redis`, `migrate`,
+`makemigrations "message"`, `ps`.
 
-```bash
-docker compose exec api python -m app.create_db
-```
+### Se connecter en local
 
-Ce script crée **toutes les tables** (auth + plugins + `estora_*`), puis sème
-les **4 rôles** et, en développement, les **données de démonstration**. Il est
-idempotent.
+La connexion se fait par numéro WhatsApp et code à 6 chiffres. En `dev`, sans
+`GOWA_URL`, le code n'est pas envoyé : il est écrit dans les logs de l'API.
 
-Voie Alembic, pour une gestion de schéma propre :
+| Numéro | Rôle |
+| --- | --- |
+| 0700000001 | Administrateur |
+| 0700000002 | Collaboratrice certifiée (Aya Koné) |
+| 0700000003 | Agent terrain |
+| 0700000004 | Acheteuse |
 
-```bash
-docker compose exec api alembic revision --autogenerate -m "estora schema"
-docker compose exec api alembic upgrade head
-```
+## Ce que fait l'API
 
-### 3. C'est prêt
+Toutes les routes sont sous `/api/v1` et répondent `{"code", "msg", "data"}`.
 
-- Documentation interactive (Swagger) : **http://localhost:8003/docs**
-- Les tables `estora_*` et les rôles sont (re)vérifiés à chaque démarrage par
-  `app/estora_init.py`.
+| Domaine | Routes | Accès |
+| --- | --- | --- |
+| Connexion | `POST /auth/whatsapp/request-otp`, `POST /auth/whatsapp/verify-otp`, `POST /auth/refresh`, `GET`/`PATCH /auth/me`, `POST /auth/logout` | public, puis connecté |
+| Catalogue | `GET /properties` (filtres commune, type, titre, vérifié, prix, surface), `GET /properties/{id}` | public |
+| Photos | `GET /media/properties/...` | public |
+| Favoris, signalement | `POST /properties/{id}/favorite`, `POST /properties/{id}/report` | connecté |
+| Publication | `POST`/`PUT`/`DELETE /properties`, `POST /properties/{id}/photos`, `POST`/`GET /properties/{id}/documents`, `GET .../documents/{doc}/download` | collaborateur (propriétaire) |
+| Visites | `POST /visits`, `GET /visits`, `GET /visits?received=true`, `PUT /visits/{id}/status` | connecté |
+| Espace pro | `POST /collaborator/join`, `GET /collaborator/dashboard`, `/properties`, `/dossiers`, `PUT /collaborator/dossiers/{id}/stage`, `GET /collaborator/plans`, `GET`/`POST /collaborator/subscriptions` | collaborateur |
+| Back-office | `/backoffice/properties/pending`, `/properties/{id}/verification`, `/reports`, `/subscriptions`, `/dossiers/{id}/commission`, `/members` | administrateur |
 
----
+### Règles métier
 
-## Comptes de démonstration
+- Seules les annonces `publie` sont visibles du public. Une annonce non publiée
+  répond 404 à tout autre que son propriétaire et l'administration.
+- Toute annonce soumise part en vérification. Seul un administrateur la publie
+  ou déclare son titre « vérifié » ; un rejet doit être motivé par écrit.
+- Une annonce publiée modifiée par son auteur repasse en vérification.
+- Un dossier passé à `vendu` retire le bien du catalogue.
+- La commission estimée est calculée par le serveur (`ESTORA_COMMISSION_RATE`,
+  2 % par défaut, hypothèse à valider) et ne se valide que sur un dossier vendu.
+- Un signalement d'annonce est traité par l'administration, qui peut retirer
+  l'annonce avec un motif.
+- Une demande d'abonnement restée plus de 48 h sans activation est marquée
+  `is_overdue` dans le back-office.
 
-Semés uniquement si `ENVIRONMENT=development`.
+### Abonnements
 
-| Rôle          | Email                        | Mot de passe    |
-|---------------|------------------------------|-----------------|
-| Admin         | `admin@estora.test`          | `Admin123!`     |
-| Collaborateur | `collaborateur@estora.test`  | `Collab123!`    |
-| Agent terrain | `agent@estora.test`          | `Agent123!`     |
-| Acheteur      | `acheteur@estora.test`       | `Acheteur123!`  |
+Les revenus viennent des abonnements des entreprises qui publient. La grille
+(Essentiel 10 000, Pro 20 000, Premium 50 000 FCFA par mois) est une
+**hypothèse à valider**, définie dans
+`backend/app/client/service/estora_service.py`. Tant que
+`ESTORA_ENFORCE_SUBSCRIPTION=false`, publier ne demande pas d'abonnement. Le
+paiement n'est pas intégré : l'administrateur active l'abonnement après avoir
+constaté le paiement.
 
-Un compte créé via `/auth/register` reçoit toujours le rôle **`acheteur`** :
-le boilerplate attribuait `admin` par défaut, ce comportement a été corrigé
-dans `app/plugins/advanced_auth/` (le champ `role_id` envoyé par le client est
-ignoré). Seul un administrateur promeut un compte en collaborateur.
+## Sécurité
 
----
-
-## Domaine Estora — fichiers ajoutés
-
-Découpage **modèle → schéma → CRUD → service → router** :
-
-| Couche   | Fichier(s)                                              |
-|----------|---------------------------------------------------------|
-| Modèles  | `app/models/estora.py` (SQLAlchemy 2.0 `mapped_column`) |
-| Schémas  | `app/schemas/estora.py` (Pydantic v2)                   |
-| CRUD     | `app/crud/crud_estora.py` (async)                       |
-| Service  | `app/services/estora_service.py` (logique + permissions par rôle) |
-| Routers  | `app/routers/{properties,visits,collaborator,admin}.py` |
-| Init     | `app/estora_init.py` · `app/create_db.py`               |
-
-Tables préfixées `estora_` ; aucune collision avec les tables des plugins Kaapi.
-Les montants sont des entiers en FCFA.
-
-### Endpoints (préfixe global `/api`)
-
-| Méthode | Chemin | Accès |
-|---------|--------|-------|
-| POST | `/auth/register` · `/auth/login` | public |
-| GET | `/auth/me` | authentifié |
-| GET | `/properties` (filtres `kind`, `commune`, `document_type`, `q`, `min_price`, `max_price`, `favorites_only`) | authentifié — biens publiés uniquement |
-| GET | `/properties/{id}` | authentifié (non publié : auteur ou admin) |
-| POST | `/properties` | collaborateur — part en vérification |
-| PUT / DELETE | `/properties/{id}` | auteur ou admin |
-| POST | `/properties/{id}/favorite` | authentifié |
-| POST / GET | `/properties/{id}/documents` | auteur ou admin |
-| GET | `/properties/{id}/documents/{doc}/download` | auteur ou admin |
-| GET / POST | `/visits` | authentifié |
-| PUT | `/visits/{id}/status` | collaborateur du bien, admin ; l'acheteur peut annuler |
-| GET | `/collaborator/dashboard` · `/collaborator/properties` · `/collaborator/dossiers` | collaborateur |
-| POST | `/collaborator/dossiers` · PUT `/collaborator/dossiers/{id}/stage` | collaborateur |
-| GET | `/admin/properties/pending` | admin |
-| PUT | `/admin/properties/{id}/verification` | admin |
-| PUT | `/admin/dossiers/{id}/commission` | admin |
-| GET / PUT | `/admin/users` · `/admin/users/{id}/role` · `/admin/collaborators/{id}/certification` | admin |
-
-### Règles métier à connaître
-
-- **Rien n'est publié sans contrôle.** Un bien soumis est `en_verification` avec
-  un statut juridique `en_cours`. Seul un admin le passe à `publie` et déclare
-  le titre `verifie`. Une annonce publiée modifiée par son auteur repasse en
-  vérification.
-- **Les justificatifs sont privés.** Ils sont stockés sous `uploads/estora/`,
-  jamais servis en statique ; le téléchargement repasse par les contrôles
-  d'accès. Les acheteurs ne voient que le statut juridique et le nombre de pièces.
-- **Commission.** Estimée à l'ouverture du dossier (`ESTORA_COMMISSION_RATE`,
-  2 % par défaut — hypothèse à valider), validée par un admin une fois le
-  dossier `vendu`.
-
----
-
-### Signalements et abonnements
-
-| Méthode | Route | Rôle | Usage |
-| --- | --- | --- | --- |
-| POST | `/properties/{id}/report` | connecté | Signaler une annonce (indisponible, fausse, inexistante, arnaque) |
-| GET | `/admin/reports` | admin | Signalements ouverts |
-| PUT | `/admin/reports/{id}` | admin | Traiter un signalement, retirer l'annonce si besoin |
-| GET | `/collaborator/plans` | tous | Formules d'abonnement (grille indicative) |
-| GET / POST | `/collaborator/subscriptions` | collaborateur | Mes abonnements, nouvelle demande |
-| GET | `/admin/subscriptions` | admin | Demandes en attente, `is_overdue` au-delà de 48 h |
-| PUT | `/admin/subscriptions/{id}/activate` · `/cancel` | admin | Activer après paiement, ou annuler |
-
-La grille (Starter 10 000, Pro 20 000, Agence 50 000 FCFA par mois) est une
-**hypothèse à valider**, définie dans `app/services/estora_service.py`. Tant que
-`ESTORA_ENFORCE_SUBSCRIPTION` vaut `false`, publier ne demande pas d'abonnement.
-
-## Raccourcis : `docker-run.sh`
-
-```bash
-./docker-run.sh build        # construire l'image
-./docker-run.sh up           # démarrer (API sur http://localhost:8003)
-./docker-run.sh init         # tables, rôles et données de démonstration
-./docker-run.sh api-logs     # suivre les logs de l'API
-./docker-run.sh status       # état des conteneurs
-./docker-run.sh check-prod   # valider compose.image.yml
-```
+- **Connexion sans mot de passe** : code à usage unique, 5 essais, 10 minutes,
+  5 envois par numéro et par heure.
+- **Rôles** : tout nouveau compte est `user` (acheteur). `collaborateur` ouvre
+  l'espace pro ; la certification et le rôle `admin` ne se donnent que depuis
+  le back-office ou `ADMIN_PHONES`.
+- **Justificatifs fonciers** : stockés dans un bucket MinIO privé, jamais dans
+  celui des photos. Lisibles uniquement par le propriétaire de l'annonce et
+  l'administration, par une route authentifiée.
+- **Fichiers envoyés** : 10 Mo maximum, type vérifié sur le contenu réel et non
+  sur l'extension, nom de stockage généré par le serveur.
+- **Production** : l'API refuse de démarrer avec une clé JWT, un mot de passe
+  PostgreSQL ou MinIO par défaut, ou sans `TRUSTED_HOSTS`. L'image tourne avec
+  un utilisateur non root.
 
 ## Branches et déploiement
 
 | Branche | Rôle |
 | --- | --- |
 | `local` | Développement. `docker-compose.yml` construit l'image sur la machine. |
-| `prod` | Production. Chaque push déclenche `.github/workflows/docker-image.yml`, qui publie `ghcr.io/shalom-302/estora-api:latest` (et `:sha-<commit>`). |
+| `prod` | Production. Chaque push déclenche `.github/workflows/build.yml`, qui publie `ghcr.io/shalom-302/estora:latest`. |
 
 Mise en production sur Dokploy :
 
-1. Fusionner `local` dans `prod` et pousser : `git checkout prod && git merge local && git push origin prod`.
-2. Attendre la fin du workflow dans l'onglet Actions de GitHub.
-3. Dans Dokploy, créer un service Compose pointant sur `compose.image.yml`, coller les variables de `.env.prod.template` dans l'onglet Environment, et router le domaine `estora.kortex.sbs` vers le service `estora-api`, port 8000.
-4. Si le paquet GHCR est privé, ajouter le registre `ghcr.io` dans Dokploy avec un jeton GitHub `read:packages`.
-5. Redéployer : Dokploy tire la nouvelle image (`pull_policy: always`).
+1. `git checkout prod && git merge local && git push origin prod`, puis attendre
+   la fin du workflow dans l'onglet Actions.
+2. Sur le VPS, une seule fois : `docker network create whatsapp-shared-network`
+   (déjà présent si FOODY tourne).
+3. Dans Dokploy, créer un service Compose sur `compose.image.yml` et coller les
+   variables de `.env.prod.template` dans l'onglet Environment.
+4. Router le domaine `estora.kortex.sbs` vers le service `api`, port 8000.
+5. Si le paquet GHCR est privé, ajouter le registre `ghcr.io` dans Dokploy avec
+   un jeton GitHub `read:packages`.
+6. Mettre son numéro dans `ADMIN_PHONES`, déployer, puis se connecter dans
+   l'application avec ce numéro pour obtenir le rôle administrateur.
 
-Le premier administrateur est créé au démarrage à partir de `ESTORA_ADMIN_EMAIL`
-et `ESTORA_ADMIN_PASSWORD`. Aucun compte de démonstration n'existe en production.
+## Faire évoluer le schéma
 
-## Sécurité
+```bash
+./docker-run.sh makemigrations "ajout du champ X"   # génère la migration
+./docker-run.sh migrate                             # l'applique
+```
 
-Regroupée dans `app/core/hardening.py` :
-
-- **Clé JWT** : en production, l'API refuse de démarrer si `SECRET_KEY` est absente, par défaut ou de moins de 32 caractères.
-- **Inscription** : un nouveau compte est toujours `acheteur` ; le rôle envoyé par le client est ignoré.
-- **Authentification** : 10 connexions et 5 inscriptions par minute et par adresse IP, puis réponse 429.
-- **Routes d'outillage** : `/docs`, `/redoc`, `/openapi.json`, `/debug`, `/metrics`, `/api/tests` et la liste des plugins répondent 404 en production.
-- **En-têtes** : `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, et `Strict-Transport-Security` en production.
-- **CORS** : aucune origine en production, sauf celles listées dans `ESTORA_CORS_ORIGINS`.
-- **Justificatifs** : PDF, JPG ou PNG, 10 Mo maximum, signature du fichier contrôlée, nom de stockage généré, téléchargement réservé au propriétaire et à l'administration.
-
-Limites connues : le compteur de tentatives est en mémoire (une seule instance) ;
-Vault tourne en mode `dev` comme dans le socle, ce qui ne protège pas de secret
-au repos ; les autres plugins du socle Kaapi n'ont pas été audités un par un.
-
-## Migrations
-
-Les migrations Alembic héritées d'un autre projet ont été supprimées. Le schéma
-est créé par `python -m app.create_db` (idempotent). Pour une évolution de schéma
-sur une base déjà en service, générer une migration :
-`alembic revision --autogenerate -m "..."` puis `alembic upgrade head`.
-
-## Dépannage du premier run
-
-| Symptôme | Cause probable | Solution |
-|----------|----------------|----------|
-| `relation "estora_properties" does not exist` | Schéma non créé | `python -m app.create_db` |
-| `relation "user" does not exist` | Tables d'auth absentes | Idem |
-| Le conteneur `api` redémarre en boucle | Import de plugin / `.env` | `docker compose logs api` |
-| `403` à la soumission d'un bien | Compte sans rôle collaborateur | Se connecter avec `collaborateur@estora.test` |
-| Connexion mobile impossible | Mauvaise URL | Émulateur Android = `http://10.0.2.2:8003/api` |
+Les migrations sont appliquées automatiquement à chaque démarrage du
+conteneur, en local comme en production.

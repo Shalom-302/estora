@@ -1,160 +1,139 @@
-# ===================================================================
-# Docker Compose — DÉPLOIEMENT DOKPLOY PAR IMAGE (branche prod)
-# -------------------------------------------------------------------
-# Contrairement à `docker-compose.yml` (local, qui CONSTRUIT l'image),
-# ce fichier ne construit rien : il TIRE l'image publiée sur GHCR par
-# le workflow GitHub Actions `.github/workflows/docker-image.yml`
-# à chaque push sur la branche `prod`.
+# Compose de PRODUCTION pour Dokploy : tire l'image construite par GitHub
+# Actions (.github/workflows/build.yml, branche `prod`) depuis GHCR, sans rien
+# construire sur le VPS. Même montage que FOODY / SignalLab / shaapi.
 #
-# Dans Dokploy :
-#   - type de service : Compose, fichier `compose.image.yml` ;
-#   - onglet Environment : coller les variables de `.env.prod.template` ;
-#   - si le paquet GHCR est privé : ajouter le registre ghcr.io
-#     (utilisateur GitHub + jeton « read:packages ») ;
-#   - domaine : router vers le service `estora-api`, port 8000.
+# Image : ghcr.io/<propriétaire>/<dépôt>, soit ghcr.io/shalom-302/estora.
+# Surchargez ESTORA_IMAGE si le dépôt change de nom.
 #
-# Services préfixés `estora-` pour cohabiter avec les autres projets
-# du réseau partagé `dokploy-network`. Aucun port n'est exposé ici :
-# le HTTPS est géré par Traefik (Dokploy).
-# Les variables marquées `:?` sont OBLIGATOIRES : le déploiement échoue
-# avec un message clair si elles manquent (aucun mot de passe par défaut).
-# ===================================================================
-
-x-api-image: &api-image ${ESTORA_API_IMAGE:?Renseigner ESTORA_API_IMAGE (ex. ghcr.io/proprietaire/estora-api:latest)}
-
-x-api-env: &api-env
-  ENVIRONMENT: production
-  PYTHONUNBUFFERED: 1
-  SECRET_KEY: ${SECRET_KEY:?Renseigner SECRET_KEY}
-  ALGORITHM: HS256
-  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
-  # config.py construit l'URL de la base à partir de ces variables.
-  POSTGRES_USER: ${POSTGRES_USER:-estora}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseigner POSTGRES_PASSWORD}
-  POSTGRES_DB: ${POSTGRES_DB:-estora}
-  POSTGRES_HOST: estora-db
-  REDIS_HOST: estora-redis
-  REDIS_PORT: 6379
-  VAULT_ADDR: http://estora-vault:8200
-  VAULT_TOKEN: ${VAULT_TOKEN:?Renseigner VAULT_TOKEN}
-  MINIO_ENDPOINT: estora-minio:9000
-  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Renseigner MINIO_ROOT_USER}
-  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Renseigner MINIO_ROOT_PASSWORD}
-  MINIO_SECURE: "false"
-  ESTORA_COMMISSION_RATE: ${ESTORA_COMMISSION_RATE:-0.02}
-  # Origines web autorisées (vide = aucune ; l'app mobile n'en a pas besoin).
-  ESTORA_CORS_ORIGINS: ${ESTORA_CORS_ORIGINS:-}
-  ESTORA_ENFORCE_SUBSCRIPTION: ${ESTORA_ENFORCE_SUBSCRIPTION:-false}
-  # Premier compte administrateur, créé au démarrage s'il n'existe pas.
-  ESTORA_ADMIN_EMAIL: ${ESTORA_ADMIN_EMAIL:-}
-  ESTORA_ADMIN_PASSWORD: ${ESTORA_ADMIN_PASSWORD:-}
+# Les secrets se règlent dans l'onglet « Environment » de Dokploy. En prod
+# l'API REFUSE de démarrer avec les valeurs de développement : TOKEN_SECRET_KEY,
+# OPERA_LOG_ENCRYPT_SECRET_KEY, POSTGRES_PASSWORD, MINIO_SECRET_KEY et
+# PUBLIC_DOMAIN sont obligatoires (voir .env.prod.template).
+#
+# Dans Dokploy, pointez le domaine public (estora.kortex.sbs) sur le service
+# `api`, port 8000. PostgreSQL, Redis et MinIO n'ont aucune route publique :
+# les photos des biens sont servies par l'API (/api/v1/media/...), et les
+# justificatifs fonciers ne sortent que par une route authentifiée.
+#
+# Premier administrateur : mettez ADMIN_PHONES=["07XXXXXXXX"] dans Dokploy puis
+# connectez-vous dans l'application avec ce numéro WhatsApp.
 
 services:
-  estora-api:
-    image: *api-image
-    pull_policy: always
-    restart: always
-    environment: *api-env
-    # create_db (idempotent) crée le schéma et les rôles, puis lance l'API.
-    command: sh -c "python -m app.create_db && uvicorn app.main:app --host 0.0.0.0 --port 8000"
-    volumes:
-      # Justificatifs fonciers : persistés hors du conteneur.
-      - estora_uploads:/app/uploads
-    depends_on:
-      estora-db:
-        condition: service_healthy
-      estora-redis:
-        condition: service_healthy
-      estora-vault:
-        condition: service_healthy
-      estora-minio:
-        condition: service_healthy
-    networks:
-      - dokploy-network
-
-  estora-celery:
-    image: *api-image
-    pull_policy: always
-    restart: always
-    environment: *api-env
-    command: python -m celery -A app.core.celery worker --loglevel=info
-    depends_on:
-      estora-api:
-        condition: service_started
-      estora-db:
-        condition: service_healthy
-      estora-redis:
-        condition: service_healthy
-    networks:
-      - dokploy-network
-
-  estora-db:
-    image: postgres:15-alpine
-    restart: always
+  api:
+    image: ${ESTORA_IMAGE:-ghcr.io/shalom-302/estora}:latest
+    pull_policy: always  # :latest est mutable : toujours tirer le dernier build
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-estora}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseigner POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-estora}
-    volumes:
-      - estora_postgres_data:/var/lib/postgresql/data/
-    networks:
-      - dokploy-network
+      - ENVIRONMENT=${ENVIRONMENT:-prod}
+      # Le schéma est décrit par l'historique Alembic, appliqué par
+      # l'entrypoint (`alembic upgrade head`) à chaque démarrage.
+      - DB_AUTO_CREATE=false
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans Dokploy Environment}
+      - POSTGRES_DATABASE=${POSTGRES_DATABASE:-estora}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-estoraadmin}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:?MINIO_SECRET_KEY manquant dans Dokploy Environment (8 caracteres min)}
+      - MINIO_BUCKET_NAME=${MINIO_BUCKET_NAME:-estora}
+      - MINIO_PRIVATE_BUCKET_NAME=${MINIO_PRIVATE_BUCKET_NAME:-estora-private}
+      # ⚠️ OBLIGATOIRES (sinon les jetons JWT seraient falsifiables) :
+      - TOKEN_SECRET_KEY=${TOKEN_SECRET_KEY:?TOKEN_SECRET_KEY manquant dans Dokploy Environment}
+      - OPERA_LOG_ENCRYPT_SECRET_KEY=${OPERA_LOG_ENCRYPT_SECRET_KEY:?OPERA_LOG_ENCRYPT_SECRET_KEY manquant dans Dokploy Environment}
+      # Garde sur l'en-tête Host : seul le domaine public est accepté.
+      - TRUSTED_HOSTS=["estora-api","${PUBLIC_DOMAIN:?PUBLIC_DOMAIN manquant dans Dokploy Environment}"]
+      # L'application mobile n'a pas besoin de CORS ; seul un futur back-office
+      # web servi sur le même domaine est autorisé.
+      - CORS_ALLOWED_ORIGINS=["https://${PUBLIC_DOMAIN}"]
+      - COOKIE_SECURE=true
+      - COOKIE_SAMESITE=lax
+      # Connexion par code WhatsApp (gowa, même passerelle que FOODY). Sans
+      # elle personne ne peut se connecter : elle doit être joignable.
+      - GOWA_URL=${GOWA_URL:-http://shalom-gowa:3080}
+      - GOWA_BASIC_USER=${GOWA_BASIC_USER:-}
+      - GOWA_BASIC_PASS=${GOWA_BASIC_PASS:-}
+      # Numéros WhatsApp qui deviennent administrateurs en se connectant.
+      - ADMIN_PHONES=${ADMIN_PHONES:-[]}
+      - SITE_URL=https://${PUBLIC_DOMAIN}
+      - BRAND_NAME=${BRAND_NAME:-EstoraCI}
+      # Métier (montants en FCFA).
+      - ESTORA_COMMISSION_RATE=${ESTORA_COMMISSION_RATE:-0.02}
+      - ESTORA_ENFORCE_SUBSCRIPTION=${ESTORA_ENFORCE_SUBSCRIPTION:-false}
+    expose:
+      - "8000"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-estora} -d ${POSTGRES_DB:-estora}"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    # Alias unique : Dokploy rattache aussi les services au réseau partagé
+    # dokploy-network, où un simple « api » peut désigner l'API d'un AUTRE projet.
+    networks:
+      estora:
+        aliases: [estora-api]
+      # Réseau de la passerelle WhatsApp (gowa), partagé avec FOODY / SignalLab.
+      whatsapp-shared-network: {}
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans Dokploy Environment}
+      - POSTGRES_DB=${POSTGRES_DATABASE:-estora}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DATABASE:-estora}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    networks: [estora]
 
-  estora-redis:
+  redis:
     image: redis:7-alpine
-    restart: always
-    networks:
-      - dokploy-network
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    networks: [estora]
 
-  estora-vault:
-    image: hashicorp/vault:latest
-    restart: always
-    environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:?Renseigner VAULT_TOKEN}
-      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
-      VAULT_ADDR: http://127.0.0.1:8200
-    cap_add:
-      - IPC_LOCK
-    networks:
-      - dokploy-network
-    healthcheck:
-      test: ["CMD", "vault", "status"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  estora-minio:
+  minio:
     image: minio/minio:latest
-    restart: always
+    restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Renseigner MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Renseigner MINIO_ROOT_PASSWORD}
+      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-estoraadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY:?MINIO_SECRET_KEY manquant dans Dokploy Environment (8 caracteres min)}
     volumes:
-      - estora_minio_data:/data
+      - miniodata:/data
     networks:
-      - dokploy-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 10s
-      retries: 3
+      estora:
+        aliases: [estora-minio]
 
 volumes:
-  estora_postgres_data:
-  estora_minio_data:
-  estora_uploads:
+  pgdata:
+  redisdata:
+  miniodata:
 
 networks:
-  dokploy-network:
+  estora:
+  # Créé une fois sur le VPS (déjà présent si FOODY / SignalLab l'utilisent) :
+  #   docker network create whatsapp-shared-network
+  whatsapp-shared-network:
     external: true

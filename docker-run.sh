@@ -1,145 +1,99 @@
-
 #!/bin/bash
-
-# Script to manage Docker operations for the EstoraCI API (Kaapi base)
-# Usage: ./docker-run.sh [command] [options]
+# Manage the estora Docker stack.
+#
+# Usage: ./docker-run.sh [command] [--monitoring] [--prod]
+#
 # Commands:
-#   up: Start all containers
-#   down: Stop all containers
-#   build: Rebuild containers
-#   logs: View logs
-#   restart: Restart all containers
-#   api: Bash into the API container
-#   db: Connect to PostgreSQL
-#   redis: Connect to Redis CLI
-#   api-logs: Follow API logs in real-time (development mode)
-#   restart-api: Restart only the API container (for quick development)
-#   dev: Start in development mode with API logs in foreground
-#   init: Create the Estora tables, roles and demo data (idempotent)
-#   status: Show the state of the containers
-#   check-prod: Validate compose.image.yml (Dokploy) against the current environment
+#   up           Start all containers (default)
+#   down         Stop all containers
+#   build        (Re)build the API image
+#   logs         Tail logs from all services
+#   api-logs     Tail API logs only
+#   restart      Restart all containers
+#   restart-api  Restart only the API container
+#   dev          Start deps in background + API in foreground (live logs)
+#   shell        Open a shell inside the API container
+#   db           psql into Postgres
+#   redis        redis-cli into Redis
+#   migrate      Apply database migrations (alembic upgrade head)
+#   makemigrations [msg]  Generate a new migration from model changes
+#   ps           Show container status
+#
 # Options:
-#   --monitoring: Include monitoring services (Prometheus, Grafana, Loki, etc.)
-
+#   --monitoring  Include the Prometheus/Grafana/Tempo/Loki stack
+#   --prod        Production mode: no source bind-mount, serve the baked image
 set -e
 
-# Check if Docker is installed
-if ! command -v docker &> /dev/null; then
-    echo "Docker is not installed. Please install Docker first."
-    exit 1
-fi
+cd "$(dirname "$0")"
 
-# Docker Compose : plugin v2 (`docker compose`) en priorité, binaire v1 sinon.
-if docker compose version &> /dev/null; then
-    COMPOSE_BIN="docker compose"
-elif command -v docker-compose &> /dev/null; then
-    COMPOSE_BIN="docker-compose"
+# Pick a compose command (v2 plugin preferred)
+if docker compose version >/dev/null 2>&1; then
+  DC="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then
+  DC="docker-compose"
 else
-    echo "Docker Compose is not installed. Please install Docker Compose first."
-    exit 1
+  echo "❌ Docker Compose not found. Install Docker Desktop or the compose plugin."
+  exit 1
 fi
 
-# Default command
-COMMAND=${1:-up}
+# Create .env from template on first run
+if [ ! -f .env ]; then
+  echo "ℹ️  No .env found — creating one from .env.template"
+  cp .env.template .env
+fi
+
+# Parse positional command + flags
 MONITORING=false
-
-# Parse arguments
-shift 2>/dev/null || true
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --monitoring)
-            MONITORING=true
-            shift
-            ;;
-        *)
-            echo "Unknown option: $1"
-            exit 1
-            ;;
-    esac
+PROD=false
+POSITIONAL=()
+for arg in "$@"; do
+  case "$arg" in
+    --monitoring) MONITORING=true ;;
+    --prod)       PROD=true ;;
+    *)            POSITIONAL+=("$arg") ;;
+  esac
 done
+COMMAND="${POSITIONAL[0]:-up}"
 
-# Compose command with monitoring if requested
-if [ "$MONITORING" = true ]; then
-    COMPOSE_CMD="$COMPOSE_BIN -f docker-compose.yml -f docker-compose.monitoring.yml"
-    echo "🔍 Monitoring enabled - Prometheus, Grafana and Loki services will be included"
-    echo "   Grafana: http://localhost:3002 (admin/admin)"
-    echo "   Prometheus: http://localhost:9090"
-    echo "   Alertmanager: http://localhost:9093"
-else
-    COMPOSE_CMD="$COMPOSE_BIN"
+# Compose file composition
+FILES="-f docker-compose.yml"
+if [ "$PROD" = false ]; then
+  FILES="$FILES -f docker-compose.override.yml"   # dev: bind-mount + reload
 fi
+if [ "$MONITORING" = true ]; then
+  FILES="$FILES -f docker-compose.monitoring.yml"
+  echo "🔍 Monitoring enabled — Grafana: http://localhost:3000  Prometheus: http://localhost:9090"
+fi
+DC="$DC $FILES"
 
 case "$COMMAND" in
-    up)
-        echo "Starting containers..."
-        $COMPOSE_CMD up -d
-        echo "Containers started! API is available at http://localhost:8003 (docs: http://localhost:8003/docs)"
-        ;;
-    down)
-        echo "Stopping containers..."
-        $COMPOSE_CMD down
-        echo "Containers stopped!"
-        ;;
-    build)
-        echo "Rebuilding containers..."
-        $COMPOSE_CMD build
-        echo "Build complete!"
-        ;;
-    logs)
-        echo "Showing logs (Ctrl+C to exit)..."
-        $COMPOSE_CMD logs -f
-        ;;
-    restart)
-        echo "Restarting containers..."
-        $COMPOSE_CMD restart
-        echo "Containers restarted!"
-        ;;
-    api)
-        echo "Opening shell in API container..."
-        $COMPOSE_CMD exec api bash
-        ;;
-    db)
-        echo "Connecting to PostgreSQL..."
-        $COMPOSE_CMD exec kaapi-db psql -U postgres -d kaapi
-        ;;
-    redis)
-        echo "Connecting to Redis CLI..."
-        $COMPOSE_CMD exec redis redis-cli
-        ;;
-    api-logs)
-        echo "Following API logs in real-time (Ctrl+C to exit)..."
-        $COMPOSE_CMD logs -f api
-        ;;
-    restart-api)
-        echo "Restarting API container..."
-        $COMPOSE_CMD restart api
-        echo "API restarted!"
-        ;;
-    dev)
-        echo "Starting in development mode with API logs in foreground..."
-        if [ "$MONITORING" = true ]; then
-            $COMPOSE_CMD up -d kaapi-db redis celery prometheus grafana loki alertmanager promtail
-            $COMPOSE_CMD up api
-        else
-            $COMPOSE_CMD up -d kaapi-db redis celery
-            $COMPOSE_CMD up api
-        fi
-        ;;
-    init)
-        echo "Creating Estora tables, roles and demo data..."
-        $COMPOSE_CMD exec api python -m app.create_db
-        ;;
-    status)
-        $COMPOSE_CMD ps
-        ;;
-    check-prod)
-        echo "Validating compose.image.yml..."
-        $COMPOSE_BIN -f compose.image.yml config -q && echo "compose.image.yml is valid."
-        ;;
-    *)
-        echo "Unknown command: $COMMAND"
-        echo "Available commands: up, down, build, logs, restart, api, db, redis, api-logs, restart-api, dev, init, status, check-prod"
-        echo "Options: --monitoring (to enable monitoring services)"
-        exit 1
-        ;;
+  up)
+    echo "Starting estora..."
+    $DC up -d --build
+    echo "✅ API: http://localhost:8003  |  Swagger: http://localhost:8003/admin/api/v1/docs"
+    ;;
+  down)        $DC down ;;
+  build)       $DC build ;;
+  logs)        $DC logs -f ;;
+  api-logs)    $DC logs -f api ;;
+  restart)     $DC restart ;;
+  restart-api) $DC restart api ;;
+  dev)
+    $DC up -d postgres redis minio
+    $DC up --build api
+    ;;
+  shell)       $DC exec api bash ;;
+  db)          $DC exec postgres psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DATABASE:-estora}" ;;
+  redis)       $DC exec redis redis-cli ;;
+  migrate)     $DC exec api bash -c "cd backend && alembic upgrade head" ;;
+  makemigrations)
+    MSG="${POSITIONAL[1]:-auto}"
+    $DC exec api bash -c "cd backend && alembic revision --autogenerate -m '$MSG'"
+    ;;
+  ps)          $DC ps ;;
+  *)
+    echo "Unknown command: $COMMAND"
+    echo "Run: up | down | build | logs | api-logs | restart | restart-api | dev | shell | db | redis | migrate | makemigrations | ps   [--monitoring] [--prod]"
+    exit 1
+    ;;
 esac

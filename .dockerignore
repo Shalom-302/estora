@@ -1,46 +1,37 @@
-# Fichier .dockerignore
-
 # Version control
 .git
 .gitignore
+.gitlab-ci.yml
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-.pytest_cache/
-.coverage
-htmlcov/
+*.egg-info/
+.venv/
 venv/
-env/
-ENV/
-node_modules/
-# IDE & OS files
-.idea/
-.vscode/
-*.swp
-*.swo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Env & secrets
+.env
+.env.*
+!.env.template
+
+# OS / editor
 .DS_Store
+.vscode/
+.idea/
 
-# Fichiers de configuration Docker
-Dockerfile*
-docker-compose*.yml
-.dockerignore
-
-# Données locales, logs et uploads
-*.sqlite3
+# Local data & build artifacts
 *.db
-dev.db
-tests.db
-data/
-uploads/
-logs/
+*.sqlite3
+dist/
+build/
+node_modules/
 *.log
 
-# Artefacts de build et documentation
-build/
-dist/
-*.egg-info/
+# Docs / CI assets not needed in image
+.github/
 docs/
+README.md

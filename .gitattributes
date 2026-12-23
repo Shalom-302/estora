@@ -1,7 +1,12 @@
-# Fins de ligne LF pour tout ce qui s exécute dans un conteneur Linux.
+# Normalize line endings to LF in the repository (Linux/Docker target)
+* text=auto eol=lf
+
+# Shell scripts MUST keep LF or they break inside Linux containers
 *.sh text eol=lf
-*.py text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-Dockerfile* text eol=lf
-kaapi text eol=lf
+
+# Binary assets (never normalize)
+*.png binary
+*.jpg binary
+*.ico binary
+*.xdb binary
+*.db binary
