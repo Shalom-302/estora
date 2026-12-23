@@ -116,7 +116,9 @@ services:
     networks: [estora]
 
   minio:
-    image: minio/minio:latest
+    # L'image officielle minio/minio a été retirée de Docker Hub : on utilise le
+    # fork communautaire maintenu, compatible, figé sur une version précise.
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
