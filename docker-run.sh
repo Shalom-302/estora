@@ -1,7 +1,7 @@
 
 #!/bin/bash
 
-# Script to manage Docker operations for Kaapi API
+# Script to manage Docker operations for the EstoraCI API (Kaapi base)
 # Usage: ./docker-run.sh [command] [options]
 # Commands:
 #   up: Start all containers
@@ -15,6 +15,9 @@
 #   api-logs: Follow API logs in real-time (development mode)
 #   restart-api: Restart only the API container (for quick development)
 #   dev: Start in development mode with API logs in foreground
+#   init: Create the Estora tables, roles and demo data (idempotent)
+#   status: Show the state of the containers
+#   check-prod: Validate compose.image.yml (Dokploy) against the current environment
 # Options:
 #   --monitoring: Include monitoring services (Prometheus, Grafana, Loki, etc.)
 
@@ -26,8 +29,12 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
-# Check if Docker Compose is installed
-if ! command -v docker-compose &> /dev/null; then
+# Docker Compose : plugin v2 (`docker compose`) en priorité, binaire v1 sinon.
+if docker compose version &> /dev/null; then
+    COMPOSE_BIN="docker compose"
+elif command -v docker-compose &> /dev/null; then
+    COMPOSE_BIN="docker-compose"
+else
     echo "Docker Compose is not installed. Please install Docker Compose first."
     exit 1
 fi
@@ -53,20 +60,20 @@ done
 
 # Compose command with monitoring if requested
 if [ "$MONITORING" = true ]; then
-    COMPOSE_CMD="docker-compose -f docker-compose.yml -f docker-compose.monitoring.yml"
+    COMPOSE_CMD="$COMPOSE_BIN -f docker-compose.yml -f docker-compose.monitoring.yml"
     echo "🔍 Monitoring enabled - Prometheus, Grafana and Loki services will be included"
     echo "   Grafana: http://localhost:3002 (admin/admin)"
     echo "   Prometheus: http://localhost:9090"
     echo "   Alertmanager: http://localhost:9093"
 else
-    COMPOSE_CMD="docker-compose"
+    COMPOSE_CMD="$COMPOSE_BIN"
 fi
 
 case "$COMMAND" in
     up)
         echo "Starting containers..."
         $COMPOSE_CMD up -d
-        echo "Containers started! API is available at http://localhost:8000"
+        echo "Containers started! API is available at http://localhost:8003 (docs: http://localhost:8003/docs)"
         ;;
     down)
         echo "Stopping containers..."
@@ -118,9 +125,20 @@ case "$COMMAND" in
             $COMPOSE_CMD up api
         fi
         ;;
+    init)
+        echo "Creating Estora tables, roles and demo data..."
+        $COMPOSE_CMD exec api python -m app.create_db
+        ;;
+    status)
+        $COMPOSE_CMD ps
+        ;;
+    check-prod)
+        echo "Validating compose.image.yml..."
+        $COMPOSE_BIN -f compose.image.yml config -q && echo "compose.image.yml is valid."
+        ;;
     *)
         echo "Unknown command: $COMMAND"
-        echo "Available commands: up, down, build, logs, restart, api, db, redis, api-logs, restart-api, dev"
+        echo "Available commands: up, down, build, logs, restart, api, db, redis, api-logs, restart-api, dev, init, status, check-prod"
         echo "Options: --monitoring (to enable monitoring services)"
         exit 1
         ;;

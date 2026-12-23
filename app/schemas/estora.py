@@ -29,6 +29,12 @@ DossierStage = Literal[
     "vendu", "abandonne",
 ]
 CommissionStatus = Literal["estimee", "validee", "payee"]
+ReportReason = Literal[
+    "indisponible", "informations_fausses", "bien_inexistant", "arnaque", "autre"
+]
+ReportStatus = Literal["ouvert", "traite", "rejete"]
+SubscriptionPlan = Literal["starter", "pro", "agence"]
+SubscriptionStatus = Literal["en_attente", "active", "expiree", "annulee"]
 EstoraRole = Literal["acheteur", "collaborateur", "agent_terrain", "admin"]
 
 
@@ -213,3 +219,71 @@ class AdminUserResponse(BaseModel):
     is_certified: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# SIGNALEMENTS
+# ---------------------------------------------------------------------------
+class ReportCreate(BaseModel):
+    reason: ReportReason
+    details: Optional[str] = Field(None, max_length=2000)
+
+
+class ReportResolution(BaseModel):
+    status: Literal["traite", "rejete"]
+    resolution_note: Optional[str] = Field(None, max_length=2000)
+    # Si vrai, l'annonce est retirée du catalogue (repasse « rejete »).
+    unpublish: bool = False
+
+
+class ReportResponse(BaseModel):
+    id: uuid.UUID
+    property_id: uuid.UUID
+    property_title: str
+    reason: ReportReason
+    details: Optional[str] = None
+    status: ReportStatus
+    resolution_note: Optional[str] = None
+    reporter_name: Optional[str] = None
+    created_at: datetime.datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# ABONNEMENTS
+# ---------------------------------------------------------------------------
+class PlanResponse(BaseModel):
+    code: SubscriptionPlan
+    name: str
+    price_monthly: int            # FCFA
+    max_active_listings: Optional[int] = None   # None = illimité
+    description: str
+
+
+class SubscriptionCreate(BaseModel):
+    plan: SubscriptionPlan
+    # Référence du paiement (Mobile Money, virement) fournie par le client.
+    payment_reference: Optional[str] = Field(None, max_length=120)
+
+
+class SubscriptionResponse(BaseModel):
+    id: uuid.UUID
+    plan: SubscriptionPlan
+    status: SubscriptionStatus
+    amount: int
+    payment_reference: Optional[str] = None
+    requested_at: datetime.datetime
+    activated_at: Optional[datetime.datetime] = None
+    expires_at: Optional[datetime.datetime] = None
+    # Vrai si la demande attend depuis plus de 48 h (engagement de service).
+    is_overdue: bool = False
+    admin_note: Optional[str] = None
+    subscriber_name: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SubscriptionDecision(BaseModel):
+    admin_note: Optional[str] = Field(None, max_length=2000)
+    months: int = Field(1, ge=1, le=24)

@@ -83,5 +83,5 @@ from .test import Test
 # --- Modèles du domaine EstoraCI ---
 from .estora import (
     CollaboratorProfile, Property, PropertyDocument, PropertyFavorite, Visit,
-    Dossier,
+    Dossier, PropertyReport, Subscription,
 )

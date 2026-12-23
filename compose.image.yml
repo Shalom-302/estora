@@ -42,6 +42,9 @@ x-api-env: &api-env
   MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Renseigner MINIO_ROOT_PASSWORD}
   MINIO_SECURE: "false"
   ESTORA_COMMISSION_RATE: ${ESTORA_COMMISSION_RATE:-0.02}
+  # Origines web autorisées (vide = aucune ; l'app mobile n'en a pas besoin).
+  ESTORA_CORS_ORIGINS: ${ESTORA_CORS_ORIGINS:-}
+  ESTORA_ENFORCE_SUBSCRIPTION: ${ESTORA_ENFORCE_SUBSCRIPTION:-false}
   # Premier compte administrateur, créé au démarrage s'il n'existe pas.
   ESTORA_ADMIN_EMAIL: ${ESTORA_ADMIN_EMAIL:-}
   ESTORA_ADMIN_PASSWORD: ${ESTORA_ADMIN_PASSWORD:-}

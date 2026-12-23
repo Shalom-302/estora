@@ -319,11 +319,16 @@ async def websocket_root_global(websocket: WebSocket, token: Optional[str] = Que
     await handle_global_websocket(websocket, token, user_id)
 
 # CORS Middleware
-origins = settings.CORS_ORIGINS
+# Durcissement EstoraCI : clé JWT contrôlée, en-têtes de sécurité, routes
+# d'outillage masquées en production, limite sur l'authentification.
+from app.core.hardening import cors_origins, install_hardening
+install_hardening(app)
+
+origins = cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,
+    allow_credentials=bool(origins),
     allow_methods=settings.CORS_METHODS,
     allow_headers=settings.CORS_HEADERS,
 )
@@ -582,7 +587,7 @@ def read_metrics():
 
 @app.get("/")
 def read_root():
-    return {"message": "Hello from Kaapi backend!"}
+    return {"message": "API EstoraCI"}
 
 # Ajouter manuellement les routes de documentation
 from fastapi.openapi.docs import get_swagger_ui_html, get_redoc_html

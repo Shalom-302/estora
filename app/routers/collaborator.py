@@ -79,3 +79,35 @@ async def update_dossier_stage(
     return await estora_service.update_dossier_stage(
         db, dossier_id, current_user, payload.stage
     )
+
+
+# --- Abonnements ---
+@router.get(
+    "/plans", response_model=List[schemas.PlanResponse],
+    summary="Formules d'abonnement proposées",
+)
+async def list_plans():
+    return estora_service.list_plans()
+
+
+@router.get(
+    "/subscriptions", response_model=List[schemas.SubscriptionResponse],
+    summary="Mes abonnements et demandes",
+)
+async def list_my_subscriptions(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.list_my_subscriptions(db, current_user)
+
+
+@router.post(
+    "/subscriptions", response_model=schemas.SubscriptionResponse, status_code=201,
+    summary="Demander un abonnement (activé sous 48 h après paiement)",
+)
+async def request_subscription(
+    sub_in: schemas.SubscriptionCreate,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.request_subscription(db, current_user, sub_in)

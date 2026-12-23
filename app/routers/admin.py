@@ -7,7 +7,7 @@ que se joue la promesse d'EstoraCI : aucune annonce n'est publiée, et aucun
 titre n'est déclaré « vérifié », sans décision explicite d'un administrateur.
 """
 import uuid
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,3 +104,65 @@ async def set_certification(
     return await estora_service.admin_set_certification(
         db, user_id, current_user, payload
     )
+
+
+# --- Signalements d'annonces ---
+@router.get(
+    "/reports", response_model=List[schemas.ReportResponse],
+    summary="Signalements d'annonces (ouverts par défaut)",
+)
+async def list_reports(
+    status: Optional[schemas.ReportStatus] = "ouvert",
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.admin_list_reports(db, current_user, status)
+
+
+@router.put(
+    "/reports/{report_id}", response_model=schemas.ReportResponse,
+    summary="Traiter un signalement, et retirer l'annonce si nécessaire",
+)
+async def resolve_report(
+    report_id: uuid.UUID, decision: schemas.ReportResolution,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.admin_resolve_report(db, report_id, current_user, decision)
+
+
+# --- Abonnements ---
+@router.get(
+    "/subscriptions", response_model=List[schemas.SubscriptionResponse],
+    summary="Demandes d'abonnement (en attente par défaut, les plus anciennes d'abord)",
+)
+async def list_subscriptions(
+    status: Optional[schemas.SubscriptionStatus] = "en_attente",
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.admin_list_subscriptions(db, current_user, status)
+
+
+@router.put(
+    "/subscriptions/{subscription_id}/activate", response_model=schemas.SubscriptionResponse,
+    summary="Activer un abonnement après réception du paiement",
+)
+async def activate_subscription(
+    subscription_id: uuid.UUID, decision: schemas.SubscriptionDecision,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.admin_activate_subscription(db, subscription_id, current_user, decision)
+
+
+@router.put(
+    "/subscriptions/{subscription_id}/cancel", response_model=schemas.SubscriptionResponse,
+    summary="Annuler une demande ou un abonnement",
+)
+async def cancel_subscription(
+    subscription_id: uuid.UUID, decision: schemas.SubscriptionDecision,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.admin_cancel_subscription(db, subscription_id, current_user, decision)

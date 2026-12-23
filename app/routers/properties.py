@@ -147,3 +147,15 @@ async def download_document(
         db, property_id, document_id, current_user
     )
     return FileResponse(path, media_type=content_type, filename=file_name)
+
+
+@router.post(
+    "/{property_id}/report", response_model=schemas.ReportResponse, status_code=201,
+    summary="Signaler une annonce (indisponible, fausse, inexistante...)",
+)
+async def report_property(
+    property_id: uuid.UUID, report_in: schemas.ReportCreate,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await estora_service.report_property(db, property_id, current_user, report_in)

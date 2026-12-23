@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.estora import (
     CollaboratorProfile, Dossier, Property, PropertyDocument, PropertyFavorite,
-    Visit,
+    PropertyReport, Subscription, Visit,
 )
 from app.schemas import estora as schemas
 
@@ -126,6 +126,16 @@ class CRUDProperty:
     async def remove(self, db: AsyncSession, db_property: Property) -> None:
         await db.delete(db_property)
         await db.commit()
+
+    async def count_live(self, db: AsyncSession, *, owner_id: uuid.UUID) -> int:
+        """Annonces qui occupent une place d'abonnement (publiées ou en vérification)."""
+        result = await db.execute(
+            select(func.count(Property.id)).filter(
+                Property.owner_id == owner_id,
+                Property.status.in_(("publie", "en_verification")),
+            )
+        )
+        return int(result.scalar() or 0)
 
     async def count_by_status(
         self, db: AsyncSession, *, owner_id: uuid.UUID, status: str
@@ -349,6 +359,99 @@ class CRUDDossier:
         return db_dossier
 
 
+# ---------------------------------------------------------------------------
+# SIGNALEMENTS
+# ---------------------------------------------------------------------------
+class CRUDPropertyReport:
+    async def create(
+        self, db: AsyncSession, *, property_id: uuid.UUID, reporter_id: uuid.UUID,
+        report_in: schemas.ReportCreate,
+    ) -> PropertyReport:
+        db_report = PropertyReport(
+            property_id=property_id, reporter_id=reporter_id,
+            reason=report_in.reason, details=report_in.details,
+        )
+        db.add(db_report)
+        await db.commit()
+        await db.refresh(db_report)
+        return db_report
+
+    async def get(self, db: AsyncSession, report_id: uuid.UUID) -> Optional[PropertyReport]:
+        result = await db.execute(select(PropertyReport).filter(PropertyReport.id == report_id))
+        return result.scalars().first()
+
+    async def get_open_by_reporter(
+        self, db: AsyncSession, *, property_id: uuid.UUID, reporter_id: uuid.UUID
+    ) -> Optional[PropertyReport]:
+        result = await db.execute(
+            select(PropertyReport).filter(
+                PropertyReport.property_id == property_id,
+                PropertyReport.reporter_id == reporter_id,
+                PropertyReport.status == "ouvert",
+            )
+        )
+        return result.scalars().first()
+
+    async def get_all(
+        self, db: AsyncSession, status: Optional[str] = None, limit: int = 200
+    ) -> List[PropertyReport]:
+        query = select(PropertyReport).order_by(PropertyReport.created_at.desc())
+        if status:
+            query = query.filter(PropertyReport.status == status)
+        result = await db.execute(query.limit(limit))
+        return list(result.scalars().all())
+
+    async def save(self, db: AsyncSession, db_report: PropertyReport) -> PropertyReport:
+        await db.commit()
+        await db.refresh(db_report)
+        return db_report
+
+
+# ---------------------------------------------------------------------------
+# ABONNEMENTS
+# ---------------------------------------------------------------------------
+class CRUDSubscription:
+    async def create(
+        self, db: AsyncSession, *, user_id: uuid.UUID, plan: str, amount: int,
+        payment_reference: Optional[str],
+    ) -> Subscription:
+        db_sub = Subscription(
+            user_id=user_id, plan=plan, amount=amount,
+            payment_reference=payment_reference,
+        )
+        db.add(db_sub)
+        await db.commit()
+        await db.refresh(db_sub)
+        return db_sub
+
+    async def get(self, db: AsyncSession, subscription_id: uuid.UUID) -> Optional[Subscription]:
+        result = await db.execute(select(Subscription).filter(Subscription.id == subscription_id))
+        return result.scalars().first()
+
+    async def get_for_user(self, db: AsyncSession, user_id: uuid.UUID) -> List[Subscription]:
+        result = await db.execute(
+            select(Subscription).filter(Subscription.user_id == user_id)
+            .order_by(Subscription.requested_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_all(
+        self, db: AsyncSession, status: Optional[str] = None, limit: int = 200
+    ) -> List[Subscription]:
+        query = select(Subscription).order_by(Subscription.requested_at.asc())
+        if status:
+            query = query.filter(Subscription.status == status)
+        result = await db.execute(query.limit(limit))
+        return list(result.scalars().all())
+
+    async def save(self, db: AsyncSession, db_sub: Subscription) -> Subscription:
+        await db.commit()
+        await db.refresh(db_sub)
+        return db_sub
+
+
+crud_property_report = CRUDPropertyReport()
+crud_subscription = CRUDSubscription()
 crud_property = CRUDProperty()
 crud_property_document = CRUDPropertyDocument()
 crud_property_favorite = CRUDPropertyFavorite()

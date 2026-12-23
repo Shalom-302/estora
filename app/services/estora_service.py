@@ -32,6 +32,7 @@ from sqlalchemy.orm import selectinload
 from app.crud.crud_estora import (
     crud_collaborator_profile, crud_dossier, crud_property,
     crud_property_document, crud_property_favorite, crud_visit,
+    crud_property_report, crud_subscription,
 )
 from app.plugins.advanced_auth.models import Role, User
 from app.schemas import estora as schemas
@@ -232,6 +233,7 @@ async def create_property(
     db: AsyncSession, current_user, property_in: schemas.PropertyCreate
 ) -> schemas.PropertyResponse:
     _require_collaborator(current_user)
+    await _check_listing_quota(db, current_user)
     # Toute soumission part en vérification, avec un statut juridique « en cours » :
     # seul un admin peut déclarer un titre « vérifié ».
     prop = await crud_property.create(
@@ -308,6 +310,19 @@ def _delete_file(storage_path: str) -> None:
         pass  # le fichier a déjà disparu : la ligne en base sera supprimée
 
 
+_SIGNATURES = {
+    ".pdf": (b"%PDF-",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+}
+
+
+def _matches_signature(extension: str, content: bytes) -> bool:
+    """Vrai si les premiers octets correspondent au format annoncé."""
+    return any(content.startswith(sig) for sig in _SIGNATURES.get(extension, ()))
+
+
 async def add_document(
     db: AsyncSession, property_id: uuid.UUID, current_user,
     doc_type: str, file: UploadFile,
@@ -334,6 +349,12 @@ async def add_document(
         )
     if not content:
         raise HTTPException(status_code=400, detail="Le fichier est vide.")
+    # L'extension ne prouve rien : on vérifie la signature réelle du fichier.
+    if not _matches_signature(extension, content):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Le contenu du fichier ne correspond pas à son format.",
+        )
 
     # Le nom sur disque est généré : le nom d'origine n'est jamais utilisé
     # comme chemin (pas de traversée de répertoire possible).
@@ -630,3 +651,210 @@ async def admin_set_certification(
         whatsapp_phone=payload.whatsapp_phone, zone=payload.zone,
     )
     return await _admin_user_response(db, user)
+
+
+# ===========================================================================
+# SIGNALEMENTS
+# ===========================================================================
+def _to_report_response(report) -> schemas.ReportResponse:
+    return schemas.ReportResponse(
+        id=report.id, property_id=report.property_id,
+        property_title=report.property.title if report.property else "",
+        reason=report.reason, details=report.details, status=report.status,
+        resolution_note=report.resolution_note,
+        reporter_name=_full_name(report.reporter) if report.reporter else None,
+        created_at=report.created_at,
+    )
+
+
+async def report_property(
+    db: AsyncSession, property_id: uuid.UUID, current_user, report_in: schemas.ReportCreate
+) -> schemas.ReportResponse:
+    prop = await crud_property.get(db, property_id)
+    if not prop or prop.status != "publie":
+        raise _not_found("Bien")
+    # Un seul signalement ouvert par personne et par annonce.
+    existing = await crud_property_report.get_open_by_reporter(
+        db, property_id=property_id, reporter_id=current_user.id
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Vous avez déjà signalé cette annonce : notre équipe la traite.",
+        )
+    report = await crud_property_report.create(
+        db, property_id=property_id, reporter_id=current_user.id, report_in=report_in
+    )
+    report = await crud_property_report.get(db, report.id)
+    return _to_report_response(report)
+
+
+async def admin_list_reports(
+    db: AsyncSession, current_user, status_filter: Optional[str] = "ouvert"
+) -> List[schemas.ReportResponse]:
+    _require_admin(current_user)
+    reports = await crud_property_report.get_all(db, status=status_filter)
+    return [_to_report_response(r) for r in reports]
+
+
+async def admin_resolve_report(
+    db: AsyncSession, report_id: uuid.UUID, current_user, decision: schemas.ReportResolution
+) -> schemas.ReportResponse:
+    _require_admin(current_user)
+    report = await crud_property_report.get(db, report_id)
+    if not report:
+        raise _not_found("Signalement")
+    report.status = decision.status
+    report.resolution_note = decision.resolution_note
+    report.resolved_at = datetime.datetime.utcnow()
+    if decision.unpublish and report.property and report.property.status == "publie":
+        # Retrait immédiat du catalogue, avec le motif visible par l'annonceur.
+        report.property.status = "rejete"
+        report.property.verification_note = (
+            decision.resolution_note or "Annonce retirée à la suite d'un signalement."
+        )
+    report = await crud_property_report.save(db, report)
+    return _to_report_response(report)
+
+
+# ===========================================================================
+# ABONNEMENTS (modèle économique)
+# ===========================================================================
+# Grille INDICATIVE : hypothèse de travail à valider avant le lancement.
+PLANS = {
+    "starter": schemas.PlanResponse(
+        code="starter", name="Starter", price_monthly=10_000, max_active_listings=5,
+        description="Pour un apporteur d'affaires indépendant : jusqu'à 5 annonces actives.",
+    ),
+    "pro": schemas.PlanResponse(
+        code="pro", name="Pro", price_monthly=20_000, max_active_listings=20,
+        description="Pour une petite agence : jusqu'à 20 annonces actives.",
+    ),
+    "agence": schemas.PlanResponse(
+        code="agence", name="Agence", price_monthly=50_000, max_active_listings=None,
+        description="Pour un promoteur ou une agence établie : annonces illimitées.",
+    ),
+}
+SUBSCRIPTION_SLA_HOURS = 48
+
+
+def _enforce_subscription() -> bool:
+    """Activé par `ESTORA_ENFORCE_SUBSCRIPTION=true` une fois les tarifs validés."""
+    return os.getenv("ESTORA_ENFORCE_SUBSCRIPTION", "false").strip().lower() in ("1", "true", "yes")
+
+
+def _to_subscription_response(sub) -> schemas.SubscriptionResponse:
+    now = datetime.datetime.utcnow()
+    overdue = (
+        sub.status == "en_attente"
+        and (now - sub.requested_at).total_seconds() > SUBSCRIPTION_SLA_HOURS * 3600
+    )
+    current_status = sub.status
+    if sub.status == "active" and sub.expires_at and sub.expires_at < now:
+        current_status = "expiree"
+    return schemas.SubscriptionResponse(
+        id=sub.id, plan=sub.plan, status=current_status, amount=sub.amount,
+        payment_reference=sub.payment_reference, requested_at=sub.requested_at,
+        activated_at=sub.activated_at, expires_at=sub.expires_at,
+        is_overdue=overdue, admin_note=sub.admin_note,
+        subscriber_name=_full_name(sub.user) if sub.user else None,
+    )
+
+
+async def _active_subscription(db: AsyncSession, user_id: uuid.UUID):
+    now = datetime.datetime.utcnow()
+    for sub in await crud_subscription.get_for_user(db, user_id):
+        if sub.status == "active" and (sub.expires_at is None or sub.expires_at >= now):
+            return sub
+    return None
+
+
+async def _check_listing_quota(db: AsyncSession, current_user) -> None:
+    """Refuse une nouvelle annonce si l'abonnement ne la couvre pas."""
+    if not _enforce_subscription() or _is_admin(current_user):
+        return
+    sub = await _active_subscription(db, current_user.id)
+    if not sub:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Un abonnement actif est nécessaire pour publier un bien.",
+        )
+    limit = PLANS[sub.plan].max_active_listings
+    if limit is not None and await crud_property.count_live(db, owner_id=current_user.id) >= limit:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Votre formule {PLANS[sub.plan].name} est limitée à {limit} annonces actives.",
+        )
+
+
+def list_plans() -> List[schemas.PlanResponse]:
+    return list(PLANS.values())
+
+
+async def request_subscription(
+    db: AsyncSession, current_user, sub_in: schemas.SubscriptionCreate
+) -> schemas.SubscriptionResponse:
+    _require_collaborator(current_user)
+    for sub in await crud_subscription.get_for_user(db, current_user.id):
+        if sub.status == "en_attente":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Une demande d'abonnement est déjà en cours de traitement.",
+            )
+    sub = await crud_subscription.create(
+        db, user_id=current_user.id, plan=sub_in.plan,
+        amount=PLANS[sub_in.plan].price_monthly,
+        payment_reference=sub_in.payment_reference,
+    )
+    sub = await crud_subscription.get(db, sub.id)
+    return _to_subscription_response(sub)
+
+
+async def list_my_subscriptions(db: AsyncSession, current_user) -> List[schemas.SubscriptionResponse]:
+    subs = await crud_subscription.get_for_user(db, current_user.id)
+    return [_to_subscription_response(s) for s in subs]
+
+
+async def admin_list_subscriptions(
+    db: AsyncSession, current_user, status_filter: Optional[str] = "en_attente"
+) -> List[schemas.SubscriptionResponse]:
+    _require_admin(current_user)
+    subs = await crud_subscription.get_all(db, status=status_filter)
+    return [_to_subscription_response(s) for s in subs]
+
+
+async def admin_activate_subscription(
+    db: AsyncSession, subscription_id: uuid.UUID, current_user,
+    decision: schemas.SubscriptionDecision,
+) -> schemas.SubscriptionResponse:
+    _require_admin(current_user)
+    sub = await crud_subscription.get(db, subscription_id)
+    if not sub:
+        raise _not_found("Abonnement")
+    if sub.status != "en_attente":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Seule une demande en attente peut être activée.",
+        )
+    now = datetime.datetime.utcnow()
+    sub.status = "active"
+    sub.activated_at = now
+    sub.expires_at = now + datetime.timedelta(days=30 * decision.months)
+    sub.admin_note = decision.admin_note
+    sub = await crud_subscription.save(db, sub)
+    return _to_subscription_response(sub)
+
+
+async def admin_cancel_subscription(
+    db: AsyncSession, subscription_id: uuid.UUID, current_user,
+    decision: schemas.SubscriptionDecision,
+) -> schemas.SubscriptionResponse:
+    """Annule une demande ou un abonnement (paiement introuvable, remboursement)."""
+    _require_admin(current_user)
+    sub = await crud_subscription.get(db, subscription_id)
+    if not sub:
+        raise _not_found("Abonnement")
+    sub.status = "annulee"
+    sub.admin_note = decision.admin_note
+    sub = await crud_subscription.save(db, sub)
+    return _to_subscription_response(sub)

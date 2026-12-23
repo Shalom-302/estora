@@ -48,6 +48,12 @@ DOSSIER_STAGES = (
     "vendu", "abandonne",
 )
 COMMISSION_STATUSES = ("estimee", "validee", "payee")
+REPORT_REASONS = (
+    "indisponible", "informations_fausses", "bien_inexistant", "arnaque", "autre",
+)
+REPORT_STATUSES = ("ouvert", "traite", "rejete")
+SUBSCRIPTION_PLANS = ("starter", "pro", "agence")
+SUBSCRIPTION_STATUSES = ("en_attente", "active", "expiree", "annulee")
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +264,70 @@ class Dossier(Base):
     property: Mapped["Property"] = relationship("Property", lazy="selectin")
 
 
+# ---------------------------------------------------------------------------
+# Module SIGNALEMENTS
+# ---------------------------------------------------------------------------
+class PropertyReport(Base):
+    """Signalement d'une annonce par un utilisateur (indisponible, mensongère...).
+
+    Réponse directe aux avis laissés sur les plateformes d'annonces : un
+    acheteur doit pouvoir signaler un bien, et la plateforme doit trancher.
+    """
+    __tablename__ = "estora_property_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True
+    )
+    property_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estora_properties.id"), nullable=False, index=True
+    )
+    reporter_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user.id"), nullable=False, index=True
+    )
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)
+    details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ouvert", index=True)
+    resolution_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+    resolved_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+
+    property: Mapped["Property"] = relationship("Property", lazy="selectin")
+    reporter: Mapped["User"] = relationship("User", lazy="selectin")
+
+
+# ---------------------------------------------------------------------------
+# Module ABONNEMENTS (modèle économique : les entreprises qui publient paient)
+# ---------------------------------------------------------------------------
+class Subscription(Base):
+    """Abonnement d'une entreprise / d'un collaborateur qui publie des biens.
+
+    `requested_at` est horodaté à la demande : une demande payée et toujours
+    `en_attente` après 48 h est remontée comme « en retard » à l'administration.
+    """
+    __tablename__ = "estora_subscriptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user.id"), nullable=False, index=True
+    )
+    plan: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="en_attente", index=True)
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)  # FCFA
+    payment_reference: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    requested_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+    activated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime, nullable=True)
+    admin_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    user: Mapped["User"] = relationship("User", lazy="selectin")
+
+
 # Liste des tables Estora — utilisée pour la création ciblée du schéma
 # (voir `app/estora_init.py`).
 ESTORA_TABLES = [
@@ -267,4 +337,6 @@ ESTORA_TABLES = [
     PropertyFavorite.__table__,
     Visit.__table__,
     Dossier.__table__,
+    PropertyReport.__table__,
+    Subscription.__table__,
 ]
