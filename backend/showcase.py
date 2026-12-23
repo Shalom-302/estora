@@ -221,7 +221,7 @@ async def purge_showcase() -> int:
 
     photo_keys, doc_keys = [], []
     async with async_db_session.begin() as db:
-        users = (await db.execute(select(User).where(User.phone.in_([a['phone'] for a in ACCOUNTS])))).scalars().all()
+        users = (await db.execute(select(User).where(User.phone.in_([a['phone'] for a in ACCOUNTS])))).unique().scalars().all()
         if not users:
             print('[skip] Aucune vitrine à retirer.')
             return 0
