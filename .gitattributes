@@ -1,0 +1,7 @@
+# Fins de ligne LF pour tout ce qui s exécute dans un conteneur Linux.
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile* text eol=lf
+kaapi text eol=lf
