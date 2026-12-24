@@ -12,6 +12,7 @@ from backend.app.admin.service.auth_service import auth_service
 # from backend.app.user.service.user_service import user_service
 from backend.common.response.response_schema import ResponseModel, response_base
 from backend.common.security.jwt import DependsJwtAuth
+from backend.common.security.permissions import DependsAdmin
 
 router = APIRouter(prefix="/auth", tags=["User Auth"])
 
@@ -19,7 +20,9 @@ router = APIRouter(prefix="/auth", tags=["User Auth"])
 @router.post(
     '/register',
     summary='registered user',
-    dependencies=[Depends(RateLimiter(times=5, minutes=60))],  # curb mass sign-up
+    # Création de compte par e-mail : réservée à l'administration (les membres
+    # s'inscrivent par WhatsApp).
+    dependencies=[DependsAdmin, Depends(RateLimiter(times=5, minutes=60))],
 )
 async def register_user(request: Request, response: Response, obj: UserRegister, background_tasks: BackgroundTasks) -> ResponseModel:
     data = await auth_service.register(request=request, response=response, obj=obj, background_tasks=background_tasks)

@@ -8,7 +8,8 @@ from backend.utils.serializers import select_as_dict
 from backend.app.admin.schema.user import GetUserInfoListDetails, UserUpdate
 from backend.app.admin.service.user_service import user_service
 from backend.common.response.response_schema import ResponseModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
+# Gestion technique (rôles, comptes, journaux, politiques) : administrateurs seulement.
+from backend.common.security.permissions import DependsAdmin
 
 router = APIRouter(prefix="/user", tags=["User"])
 
@@ -28,7 +29,7 @@ router = APIRouter(prefix="/user", tags=["User"])
     "/",
     summary="Get users pagination",
     dependencies=[
-        DependsJwtAuth,
+        DependsAdmin,
         DependsPagination,
     ],
 )

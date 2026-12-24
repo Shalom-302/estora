@@ -6,7 +6,8 @@ from backend.app.admin.schema.opera_log import GetOperaLogListDetails
 from backend.app.admin.service.opera_log_service import opera_log_service
 from backend.common.pagination import DependsPagination, paging_data
 from backend.common.response.response_schema import ResponseModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
+# Gestion technique (rôles, comptes, journaux, politiques) : administrateurs seulement.
+from backend.common.security.permissions import DependsAdmin
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db_postgres import CurrentSession
 
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/opera_log", tags=["Operation Log"])
     '/',
     summary='(Fuzzy Condition) Paging for Operation Logs',
     dependencies=[
-        DependsJwtAuth,
+        DependsAdmin,
         DependsPagination,
     ],
 )

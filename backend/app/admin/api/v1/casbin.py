@@ -15,7 +15,8 @@ from backend.app.admin.schema.casbin_rule import (
 from backend.app.admin.service.casbin_service import casbin_service
 from backend.common.pagination import DependsPagination, paging_data
 from backend.common.response.response_schema import ResponseModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
+# Gestion technique (rôles, comptes, journaux, politiques) : administrateurs seulement.
+from backend.common.security.permissions import DependsAdmin
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db_postgres import CurrentSession
 
@@ -26,7 +27,7 @@ router = APIRouter(prefix='/casbin', tags=["Casbin"])
     '/',
     summary='(Fuzzy condition) Get all permission policies with pagination',
     dependencies=[
-        DependsJwtAuth,
+        DependsAdmin,
         DependsPagination,
     ],
 )
@@ -40,7 +41,7 @@ async def get_pagination_casbin(
     page_data = await paging_data(db, casbin_select, GetPolicyListDetails)
     return response_base.success(request=request, data=page_data)
 
-@router.get('/policies', summary='Get all P permission policies', dependencies=[DependsJwtAuth])
+@router.get('/policies', summary='Get all P permission policies', dependencies=[DependsAdmin])
 async def get_all_policies(request: Request, role: Annotated[int | None, Query(description='Role ID')] = None) -> ResponseModel:
     policies = await casbin_service.get_policy_list(role=role)
     return response_base.success(request=request, data=policies)
@@ -141,7 +142,7 @@ async def delete_all_policies(request: Request, sub: DeleteAllPoliciesParam) -> 
     return response_base.fail(request=request)
 
 
-@router.get('/groups', summary='Get all G permission policies', dependencies=[DependsJwtAuth])
+@router.get('/groups', summary='Get all G permission policies', dependencies=[DependsAdmin])
 async def get_all_groups(request: Request) -> ResponseModel:
     data = await casbin_service.get_group_list()
     return response_base.success(request=request, data=data)

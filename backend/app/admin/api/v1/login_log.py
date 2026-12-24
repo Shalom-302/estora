@@ -6,7 +6,8 @@ from backend.app.admin.schema.login_log import GetLoginLogListDetails
 from backend.app.admin.service.login_log_service import login_log_service
 from backend.common.pagination import DependsPagination, paging_data
 from backend.common.response.response_schema import ResponseModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
+# Gestion technique (rôles, comptes, journaux, politiques) : administrateurs seulement.
+from backend.common.security.permissions import DependsAdmin
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db_postgres import CurrentSession
 
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/login_log", tags=["Login log"] )
     '/',
     summary='(Fuzzy Criteria) Paging for Login Logs',
     dependencies=[
-        DependsJwtAuth,
+        DependsAdmin,
         DependsPagination,
     ],
 )
@@ -38,7 +39,7 @@ async def get_pagination_login_logs(
     summary='(Batch) Delete Login Logs',
     dependencies=[
         DependsRBAC,
-        DependsJwtAuth,
+        DependsAdmin,
         
     ],
 )

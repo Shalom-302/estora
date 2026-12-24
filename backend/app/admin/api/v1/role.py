@@ -7,19 +7,20 @@ from backend.utils.serializers import select_as_dict, select_list_serialize
 from backend.app.admin.schema.role import GetRoleListDetails, UpdateRoleParam, CreateRoleParam
 from backend.app.admin.service.role_service import role_service
 from backend.common.response.response_schema import ResponseModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
+# Gestion technique (rôles, comptes, journaux, politiques) : administrateurs seulement.
+from backend.common.security.permissions import DependsAdmin
 
 router = APIRouter(prefix="/role", tags=["Role"])
 
 
-@router.get("/all", summary="Get all roles", dependencies=[DependsJwtAuth])
+@router.get("/all", summary="Get all roles", dependencies=[DependsAdmin])
 async def get_all_roles(request: Request,) -> ResponseModel:
     roles = await role_service.get_all()
     data = select_list_serialize(roles)
     return response_base.success(request=request, data=data)
 
 
-@router.get("/{pk}/all", summary="Get all user roles", dependencies=[DependsJwtAuth])
+@router.get("/{pk}/all", summary="Get all user roles", dependencies=[DependsAdmin])
 async def get_user_all_roles(request: Request, pk: Annotated[int, Path(...)]) -> ResponseModel:
     roles = await role_service.get_user_roles(pk=pk)
     data = select_list_serialize(roles)
@@ -29,7 +30,7 @@ async def get_user_all_roles(request: Request, pk: Annotated[int, Path(...)]) ->
 @router.get(
     "/{pk}",
     summary="Get role by ID",
-    dependencies=[DependsJwtAuth]
+    dependencies=[DependsAdmin]
 )
 async def get_role(request: Request, pk: Annotated[int, Path(...)]) -> ResponseModel:
     role = await role_service.get_by_id(role_id=pk)
@@ -41,7 +42,7 @@ async def get_role(request: Request, pk: Annotated[int, Path(...)]) -> ResponseM
     "/",
     summary="Get roles pagination",
     dependencies=[
-        DependsJwtAuth,
+        DependsAdmin,
         DependsPagination,
     ],
 )
@@ -65,7 +66,7 @@ async def get_pagination_roles(
     dependencies=[
         #     Depends(RequestPermission('sys:role:add')),
         #     DependsRBAC,
-        DependsJwtAuth,
+        DependsAdmin,
     ],
 )
 async def create_role(request: Request, obj: CreateRoleParam) -> ResponseModel:
@@ -79,7 +80,7 @@ async def create_role(request: Request, obj: CreateRoleParam) -> ResponseModel:
     dependencies=[
         #     Depends(RequestPermission('sys:role:edit')),
         #     DependsRBAC,
-        DependsJwtAuth,
+        DependsAdmin,
     ],
 )
 async def update_role(
@@ -98,7 +99,7 @@ async def update_role(
     dependencies=[
         #     Depends(RequestPermission('sys:role:del')),
         #     DependsRBAC,
-        DependsJwtAuth,
+        DependsAdmin,
     ],
 )
 async def delete_role(request: Request, pk: Annotated[list[int], Query(...)]) -> ResponseModel:
